@@ -554,9 +554,76 @@ isInGlobalTopRow(element) {
     // Handle gamepad input
     handleGamepadInput(gamepad) {
         const threshold = 0.5;
+        const left = gamepad.axes[0] < -threshold || gamepad.buttons[14]?.pressed;
+        const right = gamepad.axes[0] > threshold || gamepad.buttons[15]?.pressed;
+        const up = gamepad.axes[1] < -threshold || gamepad.buttons[12]?.pressed;
+        const down = gamepad.axes[1] > threshold || gamepad.buttons[13]?.pressed;
+        const aPressed = Boolean(gamepad.buttons[0]?.pressed);
+        const bPressed = Boolean(gamepad.buttons[1]?.pressed);
+
+        // If a modal is open, route D-pad / A / B to the modal
+        if (isModalOpen()) {
+            const activeModal =
+                document.getElementById('confirm-modal') ||
+                document.getElementById('form-modal') ||
+                document.getElementById('error-modal');
+            const modalControls = activeModal
+                ? Array.from(activeModal.querySelectorAll('button:not(:disabled), input:not([type="hidden"]):not(:disabled), select:not(:disabled), a[href]'))
+                    .filter(el => el.offsetParent !== null)
+                : [];
+
+            const moveModalFocus = (delta) => {
+                if (modalControls.length === 0) return;
+                const currentIdx = modalControls.indexOf(document.activeElement);
+                const nextIdx = currentIdx === -1
+                    ? (delta > 0 ? 0 : modalControls.length - 1)
+                    : (currentIdx + delta + modalControls.length) % modalControls.length;
+                modalControls[nextIdx].focus();
+            };
+
+            if ((down || right) && !this.lastButtonStates.modalNext) {
+                moveModalFocus(1);
+                this.lastButtonStates.modalNext = true;
+            } else if (!(down || right)) {
+                this.lastButtonStates.modalNext = false;
+            }
+
+            if ((up || left) && !this.lastButtonStates.modalPrev) {
+                moveModalFocus(-1);
+                this.lastButtonStates.modalPrev = true;
+            } else if (!(up || left)) {
+                this.lastButtonStates.modalPrev = false;
+            }
+
+            if (aPressed && !this.lastButtonStates.a) {
+                const active = document.activeElement;
+                if (active && activeModal?.contains(active)) {
+                    active.click();
+                } else if (modalControls.length > 0) {
+                    modalControls[0].click();
+                }
+                this.lastButtonStates.a = true;
+            } else if (!aPressed) {
+                this.lastButtonStates.a = false;
+            }
+
+            if (bPressed && !this.lastButtonStates.b) {
+                this.app.admin.closeModal();
+                this.lastButtonStates.b = true;
+            } else if (!bPressed) {
+                this.lastButtonStates.b = false;
+            }
+            return;
+        }
+
+        // Right stick smooth scrolling
+        const rightStickY = gamepad.axes[3] || 0;
+        if (Math.abs(rightStickY) > 0.25) {
+            window.scrollBy(0, rightStickY * 18);
+        }
         
         // D-pad and left stick
-        if (gamepad.axes[0] < -threshold || gamepad.buttons[14]?.pressed) { // Left
+        if (left) { // Left
             if (!this.lastButtonStates.left) {
                 this.enterNavigationMode();
                 this.navigateGrid('left');
@@ -566,7 +633,7 @@ isInGlobalTopRow(element) {
             this.lastButtonStates.left = false;
         }
         
-        if (gamepad.axes[0] > threshold || gamepad.buttons[15]?.pressed) { // Right
+        if (right) { // Right
             if (!this.lastButtonStates.right) {
                 this.enterNavigationMode();
                 this.navigateGrid('right');
@@ -576,7 +643,7 @@ isInGlobalTopRow(element) {
             this.lastButtonStates.right = false;
         }
         
-        if (gamepad.axes[1] < -threshold || gamepad.buttons[12]?.pressed) { // Up
+        if (up) { // Up
             if (!this.lastButtonStates.up) {
                 this.enterNavigationMode();
                 this.navigateGrid('up');
@@ -586,7 +653,7 @@ isInGlobalTopRow(element) {
             this.lastButtonStates.up = false;
         }
         
-        if (gamepad.axes[1] > threshold || gamepad.buttons[13]?.pressed) { // Down
+        if (down) { // Down
             if (!this.lastButtonStates.down) {
                 this.enterNavigationMode();
                 this.navigateGrid('down');
@@ -597,7 +664,7 @@ isInGlobalTopRow(element) {
         }
         
         // A button (usually button 0) to activate
-        if (gamepad.buttons[0]?.pressed) {
+        if (aPressed) {
             if (!this.lastButtonStates.a && AppState.isNavigationMode && this.focusableElements[this.currentFocusIndex]) {
                 this.focusableElements[this.currentFocusIndex].click();
                 this.lastButtonStates.a = true;
@@ -607,7 +674,7 @@ isInGlobalTopRow(element) {
         }
         
         // B button (usually button 1) to go back/escape
-        if (gamepad.buttons[1]?.pressed) {
+        if (bPressed) {
             if (!this.lastButtonStates.b) {
                 this.exitNavigationMode();
                 this.lastButtonStates.b = true;

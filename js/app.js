@@ -122,31 +122,52 @@ class EasyHTUI {
         this.mainContent.appendChild(categoryDiv);
     }
 
-    // Load recently used apps from localStorage, filtering out deleted apps
+    // Load recently used apps from localStorage, resolving live data from AppState.allApps
     loadRecentApps() {
         try {
             const stored = JSON.parse(localStorage.getItem('easyhtui_recent') || '[]');
-            const validIds = new Set(AppState.allApps.map(a => a.id));
-            return stored.filter(a => validIds.has(a.id));
+            if (!Array.isArray(stored)) return [];
+            const appById = new Map(AppState.allApps.map(a => [a.id, a]));
+            const seen = new Set();
+            const resolved = [];
+            for (const entry of stored) {
+                const id = typeof entry === 'string' ? entry : entry?.id;
+                if (!id || seen.has(id)) continue;
+                const liveApp = appById.get(id);
+                if (liveApp) {
+                    seen.add(id);
+                    resolved.push(liveApp);
+                }
+            }
+            return resolved;
         } catch {
             return [];
         }
     }
 
-    // Record an app launch in recently used history
+    // Record an app launch ID in recently used history
     addToRecent(app) {
+        if (!app?.id) return;
         try {
             const stored = JSON.parse(localStorage.getItem('easyhtui_recent') || '[]');
-            const filtered = stored.filter(a => a.id !== app.id);
-            filtered.unshift({
-                id: app.id, name: app.name, icon: app.icon,
-                type: app.type, url: app.url, path: app.path,
-                color1: app.color1, color2: app.color2
-            });
+            const ids = Array.isArray(stored)
+                ? stored.map(entry => (typeof entry === 'string' ? entry : entry?.id)).filter(Boolean)
+                : [];
+            const filtered = ids.filter(id => id !== app.id);
+            filtered.unshift(app.id);
             localStorage.setItem('easyhtui_recent', JSON.stringify(filtered.slice(0, 8)));
         } catch {
             // localStorage unavailable — silently skip
         }
+    }
+
+    // Determine whether a category uses the portrait cover style
+    isPortraitCategory(categoryName) {
+        const style = AppState.config.categoryStyles?.[categoryName];
+        if (style !== undefined && style !== null && style !== '') {
+            return style === 'portrait';
+        }
+        return categoryName === 'Games';
     }
 
     // Create category element
@@ -215,8 +236,9 @@ class EasyHTUI {
 
     // Apply dynamic gradient background and styling
     applyCardStyling(card, app, categoryName) {
-        // Apply dynamic gradient background (except for Games category)
-        if (categoryName !== 'Games' && app.color1 && app.color2) {
+        // Apply dynamic gradient background (except for portrait cover categories)
+        const effectiveCategory = app.category || categoryName;
+        if (!this.isPortraitCategory(effectiveCategory) && app.color1 && app.color2) {
             card.style.background = `linear-gradient(135deg, ${app.color1} 0%, ${app.color2} 100%)`;
             
             // Adjust text color based on background brightness

@@ -50,6 +50,7 @@ export class AdminManager {
             <button onclick="window.app.admin.showSettings()">App Settings</button>
             <button onclick="window.app.admin.exportConfig()">Export Config</button>
             <button onclick="window.app.admin.showImportConfig()">Import Config</button>
+            <button onclick="window.app.admin.showBackupsModal()">Restore Backup</button>
             <button onclick="window.app.admin.cleanupLaunchers()">Cleanup Launchers</button>
         `;
         
@@ -234,15 +235,22 @@ export class AdminManager {
                     </div>
                     
                     <label>URL/Path: <input type="text" name="path" id="path-input" placeholder="URL or file path" required></label>
+                    <div id="exe-args-field" style="display: none;">
+                        <label>Launch Arguments (optional):
+                            <input type="text" name="args" id="args-input" placeholder="e.g., --fullscreen &quot;C:\path\to\rom&quot;">
+                        </label>
+                    </div>
                     <label>Icon URL:
                         <div class="input-with-action">
-                            <input type="text" name="icon" id="icon-input" placeholder="Optional icon URL or upload">
+                            <input type="text" name="icon" id="icon-input" placeholder="Optional icon URL, pick, or upload">
+                            <button type="button" class="secondary-btn" onclick="window.app.admin.toggleIconPicker()">Pick</button>
                             <button type="button" class="secondary-btn" onclick="window.app.admin.triggerIconUpload()">Upload</button>
                             <input type="file" id="icon-upload-input" accept="image/png,image/jpeg,image/gif,image/webp,image/x-icon,.ico" style="display: none;">
                         </div>
                     </label>
+                    <div id="icon-picker-grid" class="icon-picker-grid hidden"></div>
                     
-                    <label id="colors-label">Background Colors (not applied to Games):
+                    <label id="colors-label">Background Colors (hidden for portrait style):
                         <div class="color-inputs">
                             <div class="color-input-group">
                                 <label>Color 1</label>
@@ -295,9 +303,16 @@ export class AdminManager {
             appData.url = appData.path;
             delete appData.path;
         }
+
+        // Parse optional executable arguments
+        if (appData.type === 'executable' && appData.args && appData.args.trim()) {
+            appData.args = this.parseArgsString(appData.args);
+        } else {
+            delete appData.args;
+        }
         
-        // Remove color properties for Games category
-        if (appData.category === 'Games') {
+        // Remove color properties for portrait cover categories
+        if (this.app.isPortraitCategory(appData.category)) {
             delete appData.color1;
             delete appData.color2;
         }
@@ -316,11 +331,7 @@ export class AdminManager {
                 await this.app.loadConfig();
                 this.app.renderApps();
                 this.closeModal();
-                if (appData.type === 'executable') {
-                    this.app.showMessage('App added successfully!');
-                } else {
-                    this.app.showMessage('App added successfully!');
-                }
+                this.app.showMessage('App added successfully!');
             } else {
                 const error = await response.json();
                 this.app.showError(error.error || 'Failed to add app');
@@ -343,6 +354,9 @@ export class AdminManager {
         
         const steamMatch = app.type === 'steam' && app.path ? String(app.path).match(/(\d+)/) : null;
         const steamAppId = steamMatch ? steamMatch[1] : '';
+        const existingArgs = Array.isArray(app.args)
+            ? app.args.map(a => (/\s/.test(a) ? `"${a}"` : a)).join(' ')
+            : '';
 
         const formHtml = `
             <div class="form-container">
@@ -372,15 +386,22 @@ export class AdminManager {
                     </div>
 
                     <label>URL/Path: <input type="text" name="path" id="path-input" value="${escapeHtml(app.path || app.url || '')}" required></label>
+                    <div id="exe-args-field" style="display: ${app.type === 'executable' ? 'block' : 'none'};">
+                        <label>Launch Arguments (optional):
+                            <input type="text" name="args" id="args-input" value="${escapeHtml(existingArgs)}" placeholder="e.g., --fullscreen &quot;C:\path\to\rom&quot;">
+                        </label>
+                    </div>
                     <label>Icon URL:
                         <div class="input-with-action">
-                            <input type="text" name="icon" id="icon-input" value="${escapeHtml(app.icon || '')}" placeholder="Optional icon URL or upload">
+                            <input type="text" name="icon" id="icon-input" value="${escapeHtml(app.icon || '')}" placeholder="Optional icon URL, pick, or upload">
+                            <button type="button" class="secondary-btn" onclick="window.app.admin.toggleIconPicker()">Pick</button>
                             <button type="button" class="secondary-btn" onclick="window.app.admin.triggerIconUpload()">Upload</button>
                             <input type="file" id="icon-upload-input" accept="image/png,image/jpeg,image/gif,image/webp,image/x-icon,.ico" style="display: none;">
                         </div>
                     </label>
+                    <div id="icon-picker-grid" class="icon-picker-grid hidden"></div>
                     
-                    <label id="colors-label">Background Colors (not applied to Games):
+                    <label id="colors-label">Background Colors (hidden for portrait style):
                         <div class="color-inputs">
                             <div class="color-input-group">
                                 <label>Color 1</label>
@@ -436,8 +457,15 @@ export class AdminManager {
             delete appData.path;
         }
         
-        // Remove color properties for Games category
-        if (appData.category === 'Games') {
+        // Parse optional executable arguments
+        if (appData.type === 'executable' && appData.args && appData.args.trim()) {
+            appData.args = this.parseArgsString(appData.args);
+        } else {
+            delete appData.args;
+        }
+        
+        // Remove color properties for portrait cover categories
+        if (this.app.isPortraitCategory(appData.category)) {
             delete appData.color1;
             delete appData.color2;
         }
@@ -654,18 +682,32 @@ export class AdminManager {
         }
     }
 
+    // Parse CLI-style argument string supporting quotes
+    parseArgsString(input) {
+        const result = [];
+        const regex = /"([^"]*)"|'([^']*)'|(\S+)/g;
+        let match;
+        while ((match = regex.exec(input)) !== null) {
+            result.push(match[1] ?? match[2] ?? match[3]);
+        }
+        return result;
+    }
+
     // Form helper functions
     toggleAppTypeFields(selectElement) {
         const steamFields = document.getElementById('steam-fields');
+        const exeArgsField = document.getElementById('exe-args-field');
         const pathInput = document.getElementById('path-input');
         
         if (!pathInput) return;
         
         // Show/hide Steam fields
-        if (selectElement.value === 'steam') {
-            steamFields.style.display = 'block';
-        } else {
-            steamFields.style.display = 'none';
+        if (steamFields) {
+            steamFields.style.display = selectElement.value === 'steam' ? 'block' : 'none';
+        }
+        // Show/hide executable arguments field
+        if (exeArgsField) {
+            exeArgsField.style.display = selectElement.value === 'executable' ? 'block' : 'none';
         }
         
         // Update path placeholder
@@ -701,17 +743,17 @@ export class AdminManager {
     toggleColorInputs(selectElement) {
         const colorsLabel = document.getElementById('colors-label');
         if (colorsLabel) {
-            if (selectElement.value === 'Games') {
-                colorsLabel.style.display = 'none';
-            } else {
-                colorsLabel.style.display = 'block';
-            }
+            colorsLabel.style.display = this.app.isPortraitCategory(selectElement.value) ? 'none' : 'block';
         }
     }
 
-    // Settings (Hotkey)
+    // Settings (Hotkey, Startup, Quit)
     showSettings() {
         const currentHotkey = AppState.config.hotkey || 'Alt+`';
+        const startFullscreen = Boolean(AppState.config.startFullscreen);
+        const startMinimized = Boolean(AppState.config.startMinimized);
+        const isElectron = Boolean(window.electronAPI);
+
         const formHtml = `
             <div class="form-container">
                 <h3>App Settings</h3>
@@ -722,7 +764,18 @@ export class AdminManager {
                             E.g. "Alt+\`", "CommandOrControl+X", "Shift+Space"
                         </small>
                     </label>
+                    ${isElectron ? `
+                    <label class="checkbox-label">
+                        <input type="checkbox" name="startFullscreen" ${startFullscreen ? 'checked' : ''}>
+                        Start in Fullscreen
+                    </label>
+                    <label class="checkbox-label">
+                        <input type="checkbox" name="startMinimized" ${startMinimized ? 'checked' : ''}>
+                        Start Minimized to Tray
+                    </label>
+                    ` : ''}
                     <div class="form-buttons">
+                        ${isElectron ? `<button type="button" class="danger-btn" id="quit-app-btn" style="margin-right: auto;">Quit App</button>` : ''}
                         <button type="submit">Save</button>
                         <button type="button" onclick="window.app.admin.closeModal()">Cancel</button>
                     </div>
@@ -731,6 +784,14 @@ export class AdminManager {
         `;
         
         this.showFormModal(formHtml);
+
+        const quitBtn = document.getElementById('quit-app-btn');
+        if (quitBtn) {
+            quitBtn.addEventListener('click', async () => {
+                const confirmed = await this.showConfirmModal('Quit Easy HTUI completely?');
+                if (confirmed) window.electronAPI.quitApp();
+            });
+        }
         
         document.getElementById('settings-form').onsubmit = async (e) => {
             e.preventDefault();
@@ -740,7 +801,7 @@ export class AdminManager {
 
     async handleSettings(event) {
         const formData = new FormData(event.target);
-        const { hotkey } = Object.fromEntries(formData);
+        const hotkey = (formData.get('hotkey') || '').trim();
         
         try {
             // Apply immediately using Electron API if available
@@ -750,6 +811,8 @@ export class AdminManager {
                     this.app.showError('Failed to register hotkey. It might be invalid or already in use.');
                     return;
                 }
+                AppState.config.startFullscreen = formData.has('startFullscreen');
+                AppState.config.startMinimized = formData.has('startMinimized');
             }
             
             AppState.config.hotkey = hotkey;
@@ -860,6 +923,104 @@ export class AdminManager {
             }
         } catch (error) {
             this.app.showError('Failed to cleanup launchers: ' + error.message);
+        }
+    }
+
+    // Backups & Restore modal
+    async showBackupsModal() {
+        try {
+            const response = await fetch('/api/backups');
+            if (!response.ok) throw new Error('Failed to load backups');
+            const backups = await response.json();
+
+            const listHtml = backups.length === 0
+                ? '<p style="opacity: 0.7; margin: 15px 0;">No backups found yet.</p>'
+                : `<div class="backup-list">${backups.map(b => `
+                    <div class="backup-item">
+                        <span class="backup-date">${escapeHtml(b.date.replace(/T(\d{2})-(\d{2})-(\d{2}).*/, ' $1:$2:$3'))}</span>
+                        <button type="button" class="secondary-btn" data-backup="${escapeHtml(b.filename)}">Restore</button>
+                    </div>
+                `).join('')}</div>`;
+
+            this.showFormModal(`
+                <div class="form-container">
+                    <h3>Restore Backup</h3>
+                    ${listHtml}
+                    <div class="form-buttons">
+                        <button type="button" onclick="window.app.admin.closeModal()">Close</button>
+                    </div>
+                </div>
+            `);
+
+            document.querySelectorAll('.backup-item button[data-backup]').forEach(btn => {
+                btn.addEventListener('click', () => this.restoreBackup(btn.getAttribute('data-backup')));
+            });
+        } catch (err) {
+            this.app.showError('Failed to load backups: ' + err.message);
+        }
+    }
+
+    async restoreBackup(filename) {
+        const confirmed = await this.showConfirmModal(`Restore configuration from "${filename}"? Current config will be backed up first.`);
+        if (!confirmed) return;
+
+        try {
+            const response = await fetch(`/api/restore/${encodeURIComponent(filename)}`, {
+                method: 'POST'
+            });
+            if (!response.ok) {
+                const err = await response.json();
+                throw new Error(err.error || 'Failed to restore backup');
+            }
+            await this.app.loadConfig();
+            this.app.renderApps();
+            this.closeModal();
+            this.app.showMessage('Configuration restored successfully!');
+        } catch (err) {
+            this.app.showError('Restore failed: ' + err.message);
+        }
+    }
+
+    // Bundled & uploaded icon picker
+    async toggleIconPicker() {
+        const grid = document.getElementById('icon-picker-grid');
+        if (!grid) return;
+
+        if (!grid.classList.contains('hidden')) {
+            grid.classList.add('hidden');
+            return;
+        }
+
+        grid.classList.remove('hidden');
+        grid.innerHTML = '<div class="icon-picker-status">Loading icons...</div>';
+
+        try {
+            const response = await fetch('/api/icons');
+            if (!response.ok) throw new Error('Failed to load icons');
+            const { builtIn = [], uploaded = [] } = await response.json();
+            const allIcons = [...uploaded, ...builtIn];
+
+            if (allIcons.length === 0) {
+                grid.innerHTML = '<div class="icon-picker-status">No icons found.</div>';
+                return;
+            }
+
+            grid.innerHTML = allIcons.map(icon => `
+                <button type="button" class="icon-picker-item" data-icon-url="${escapeHtml(icon.url)}" title="${escapeHtml(icon.name)} (${escapeHtml(icon.source)})">
+                    <img src="${escapeHtml(icon.url)}" alt="${escapeHtml(icon.name)}" loading="lazy">
+                </button>
+            `).join('');
+
+            grid.querySelectorAll('.icon-picker-item').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const iconInput = document.getElementById('icon-input');
+                    if (iconInput) iconInput.value = btn.getAttribute('data-icon-url');
+                    grid.classList.add('hidden');
+                    this.app.showBriefMessage('Icon selected');
+                });
+            });
+        } catch (err) {
+            grid.innerHTML = `<div class="icon-picker-status">Error: ${escapeHtml(err.message)}</div>`;
         }
     }
 

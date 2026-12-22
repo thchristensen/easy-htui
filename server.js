@@ -7,7 +7,7 @@ const { spawn } = require('child_process');
 const https = require('https');
 
 const app = express();
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = (process.env.PORT !== undefined && process.env.PORT !== '') ? Number(process.env.PORT) : 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 
 // APP_DATA_DIR is set by main.js (Electron) to app.getPath('userData').
@@ -325,6 +325,39 @@ app.get('/api/steam/:appId', async (req, res) => {
     } catch (error) {
         await logMessage(`Steam API error: ${error.message}`, 'error');
         res.status(500).json({ error: 'Failed to fetch Steam game data' });
+    }
+});
+
+// List available built-in and user-uploaded icons
+app.get('/api/icons', async (req, res) => {
+    try {
+        const iconExts = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.ico']);
+        const readIconsFromDir = async (dir, urlPrefix, source, exclude = new Set()) => {
+            try {
+                const files = await fs.readdir(dir);
+                return files
+                    .filter(f => iconExts.has(path.extname(f).toLowerCase()) && !exclude.has(f.toLowerCase()))
+                    .sort((a, b) => a.localeCompare(b))
+                    .map(f => ({
+                        name: f,
+                        url: `${urlPrefix}/${encodeURIComponent(f)}`,
+                        source
+                    }));
+            } catch (err) {
+                if (err.code === 'ENOENT') return [];
+                throw err;
+            }
+        };
+
+        const [builtIn, uploaded] = await Promise.all([
+            readIconsFromDir(path.join(ASSETS_DIR, 'icons'), '/assets/icons', 'built-in', new Set(['icon.ico'])),
+            readIconsFromDir(USER_ASSETS_DIR, '/user-assets', 'uploaded')
+        ]);
+
+        res.json({ builtIn, uploaded });
+    } catch (error) {
+        await logMessage(`Failed to list icons: ${error.message}`, 'error');
+        res.status(500).json({ error: 'Failed to list available icons' });
     }
 });
 
@@ -861,6 +894,9 @@ async function fetchWeatherData(apiKey, location, units = 'metric') {
     });
 }
 
+// In-memory weather cache to avoid burning API quota on reloads
+let weatherCache = { key: null, data: null, expiresAt: 0 };
+
 // Weather API endpoint
 app.get('/api/weather', async (req, res) => {
     try {
@@ -878,13 +914,23 @@ app.get('/api/weather', async (req, res) => {
             return res.status(400).json({ error: 'Weather location not configured' });
         }
 
+        const units = config.weather.units || 'metric';
+        const ttl = Math.max(60000, Number(config.weather.updateInterval) || 600000);
+        const cacheKey = `${config.weather.location}|${units}|${config.weather.apiKey}`;
+        const forceRefresh = req.query.refresh === '1';
+
+        if (!forceRefresh && weatherCache.key === cacheKey && weatherCache.data && Date.now() < weatherCache.expiresAt) {
+            return res.json({ ...weatherCache.data, cached: true });
+        }
+
         const weatherData = await fetchWeatherData(
             config.weather.apiKey,
             config.weather.location,
-            config.weather.units || 'metric'
+            units
         );
 
         if (weatherData.success) {
+            weatherCache = { key: cacheKey, data: weatherData, expiresAt: Date.now() + ttl };
             res.json(weatherData);
         } else {
             res.status(404).json({ error: weatherData.error });

@@ -13,6 +13,7 @@ let mainWindow;
 let tray;
 let appView = null;
 let barView = null;
+let isAppHtmlFullscreen = false;
 let dashboardPort = null;
 let activeHotkey = DEFAULT_HOTKEY;
 
@@ -124,12 +125,18 @@ function buildToolbarHtml() {
 function layoutOverlayViews() {
     if (!mainWindow || !appView || !barView) return;
     const { width, height } = mainWindow.getContentBounds();
-    barView.setBounds({ x: 0, y: 0, width, height: TOOLBAR_HEIGHT });
-    appView.setBounds({ x: 0, y: TOOLBAR_HEIGHT, width, height: Math.max(0, height - TOOLBAR_HEIGHT) });
+    if (isAppHtmlFullscreen) {
+        barView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+        appView.setBounds({ x: 0, y: 0, width, height });
+    } else {
+        barView.setBounds({ x: 0, y: 0, width, height: TOOLBAR_HEIGHT });
+        appView.setBounds({ x: 0, y: TOOLBAR_HEIGHT, width, height: Math.max(0, height - TOOLBAR_HEIGHT) });
+    }
 }
 
 function closeWebAppView() {
     if (!mainWindow) return;
+    isAppHtmlFullscreen = false;
     if (barView) {
         try { mainWindow.contentView.removeChildView(barView); } catch {}
         try { barView.webContents.close(); } catch {}
@@ -197,6 +204,16 @@ function openWebAppView(url) {
             event.preventDefault();
             shell.openExternal(navUrl);
         }
+    });
+
+    appView.webContents.on('enter-html-full-screen', () => {
+        isAppHtmlFullscreen = true;
+        layoutOverlayViews();
+    });
+
+    appView.webContents.on('leave-html-full-screen', () => {
+        isAppHtmlFullscreen = false;
+        layoutOverlayViews();
     });
 
     appView.webContents.on('before-input-event', (event, input) => {
@@ -285,12 +302,21 @@ if (!gotTheLock) {
             await serverPromise;
             await waitForPort(port);
 
+            // Read startup preferences and hotkey from config
+            let initialConfig = {};
+            try {
+                initialConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+            } catch {
+                // ignore
+            }
+
             // Create window
             const { width, height } = screen.getPrimaryDisplay().workAreaSize;
             mainWindow = new BrowserWindow({
                 width,
                 height,
-                fullscreen: false,
+                show: !initialConfig.startMinimized,
+                fullscreen: Boolean(initialConfig.startFullscreen),
                 backgroundColor: '#0d0d0d',
                 autoHideMenuBar: true,
                 title: 'Easy HTUI',
@@ -304,7 +330,9 @@ if (!gotTheLock) {
 
             mainWindow.on('resize', layoutOverlayViews);
             mainWindow.loadURL(`http://127.0.0.1:${port}`);
-            mainWindow.maximize();
+            if (!initialConfig.startMinimized && !initialConfig.startFullscreen) {
+                mainWindow.maximize();
+            }
 
             // Route steam/epic URLs to the system, and web apps to the sandboxed WebContentsView
             mainWindow.webContents.on('will-navigate', (event, url) => {
@@ -372,15 +400,7 @@ if (!gotTheLock) {
 
             // ── Global hotkey ─────────────────────────────────────────────────
 
-            let userHotkey = DEFAULT_HOTKEY;
-            try {
-                const configData = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-                if (configData.hotkey) {
-                    userHotkey = configData.hotkey;
-                }
-            } catch {
-                // ignore
-            }
+            const userHotkey = initialConfig.hotkey || DEFAULT_HOTKEY;
 
             if (globalShortcut.register(userHotkey, toggleWindow)) {
                 activeHotkey = userHotkey;

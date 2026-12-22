@@ -4,27 +4,60 @@ const path = require('path');
 const cors = require('cors');
 const bodyParser = require('body-parser');
 const { spawn } = require('child_process');
-const https = require('https'); // Add for Steam API calls
+const https = require('https');
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || '127.0.0.1';
 
 // APP_DATA_DIR is set by main.js (Electron) to app.getPath('userData').
 // When running standalone via `node server.js`, it falls back to __dirname.
 const DATA_DIR = process.env.APP_DATA_DIR || __dirname;
 
-const staticDir = __dirname.includes('app.asar') ? __dirname.replace('app.asar', 'app.asar.unpacked') : __dirname;
+const staticDir = __dirname.includes('app.asar')
+    ? __dirname.replace('app.asar', 'app.asar.unpacked')
+    : __dirname;
 
-const CONFIG_FILE  = path.join(DATA_DIR, 'config', 'config.json');
-const BACKUP_DIR   = path.join(DATA_DIR, 'config', 'backups');
-const ASSETS_DIR   = path.join(staticDir, 'assets');   // read-only, stays with the app
-const USER_ASSETS_DIR = path.join(DATA_DIR, 'user_assets'); // writable user assets
-const LOGS_DIR     = path.join(DATA_DIR, 'logs');
-const LAUNCHERS_DIR = path.join(DATA_DIR, 'launchers');
+const CONFIG_DIR      = path.join(DATA_DIR, 'config');
+const CONFIG_FILE     = path.join(CONFIG_DIR, 'config.json');
+const DEFAULT_CONFIG  = path.join(staticDir, 'default_config.json');
+const BACKUP_DIR      = path.join(CONFIG_DIR, 'backups');
+const ASSETS_DIR      = path.join(staticDir, 'assets');      // read-only, stays with the app
+const USER_ASSETS_DIR = path.join(DATA_DIR, 'user_assets');  // writable user assets
+const LOGS_DIR        = path.join(DATA_DIR, 'logs');
+const LAUNCHERS_DIR   = path.join(DATA_DIR, 'launchers');    // legacy .bat launchers cleanup
 
-// Middleware
-app.use(cors());
-app.use(bodyParser.json());
+const MAX_BACKUPS = 20;
+const ALLOWED_BACKUP_NAME = /^config-[\w.-]+\.json$/;
+const ALLOWED_APP_ID = /^[a-zA-Z0-9_-]{1,64}$/;
+const ALLOWED_ICON_EXTS = {
+    'image/png': '.png',
+    'image/jpeg': '.jpg',
+    'image/jpg': '.jpg',
+    'image/gif': '.gif',
+    'image/webp': '.webp',
+    'image/x-icon': '.ico',
+    'image/vnd.microsoft.icon': '.ico',
+};
+const MAX_ICON_BYTES = 5 * 1024 * 1024; // 5 MB
+
+// Restrict CORS to local origins only
+app.use(cors({
+    origin(origin, callback) {
+        if (!origin) return callback(null, true); // same-origin / curl / Electron
+        try {
+            const parsed = new URL(origin);
+            if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+                return callback(null, true);
+            }
+        } catch {
+            // fall through to reject
+        }
+        return callback(new Error('Not allowed by CORS'));
+    }
+}));
+
+app.use(bodyParser.json({ limit: '8mb' }));
 
 // Serve static files from root directory for main app files
 app.use(express.static(staticDir, {
@@ -43,23 +76,42 @@ app.use('/user-assets', express.static(USER_ASSETS_DIR, {
     etag: true
 }));
 
+// Helper: validate that a resolved path stays within a base directory
+function isPathInside(baseDir, targetPath) {
+    const resolvedBase = path.resolve(baseDir) + path.sep;
+    const resolvedTarget = path.resolve(targetPath);
+    return resolvedTarget.startsWith(resolvedBase);
+}
+
+// Helper: validate config shape
+function isValidConfig(cfg) {
+    return (
+        cfg !== null &&
+        typeof cfg === 'object' &&
+        !Array.isArray(cfg) &&
+        cfg.categories !== null &&
+        typeof cfg.categories === 'object' &&
+        !Array.isArray(cfg.categories)
+    );
+}
+
 // Steam API helper function
 async function fetchSteamAppDetails(appId) {
     return new Promise((resolve, reject) => {
-        const url = `https://store.steampowered.com/api/appdetails?appids=${appId}&l=english`;
-        
+        const url = `https://store.steampowered.com/api/appdetails?appids=${encodeURIComponent(appId)}&l=english`;
+
         https.get(url, (res) => {
             let data = '';
-            
+
             res.on('data', (chunk) => {
                 data += chunk;
             });
-            
+
             res.on('end', () => {
                 try {
                     const response = JSON.parse(data);
                     const appData = response[appId];
-                    
+
                     if (appData && appData.success && appData.data) {
                         const gameData = appData.data;
                         resolve({
@@ -90,18 +142,16 @@ async function fetchSteamAppDetails(appId) {
     });
 }
 
-// Ensure required directories exist
+// Ensure required writable directories exist
 async function ensureDirectories() {
     const dirs = [
-        path.join(__dirname, 'config'),
+        CONFIG_DIR,
         BACKUP_DIR,
-        path.join(ASSETS_DIR, 'images'),
-        path.join(ASSETS_DIR, 'icons'),
         USER_ASSETS_DIR,
         LOGS_DIR,
         LAUNCHERS_DIR
     ];
-    
+
     for (const dir of dirs) {
         try {
             await fs.mkdir(dir, { recursive: true });
@@ -117,54 +167,110 @@ async function ensureDirectories() {
 async function logMessage(message, level = 'info') {
     const timestamp = new Date().toISOString();
     const logEntry = `[${timestamp}] ${level.toUpperCase()}: ${message}\n`;
-    
+
     try {
         const logFile = path.join(LOGS_DIR, level === 'error' ? 'error.log' : 'server.log');
         await fs.appendFile(logFile, logEntry);
     } catch (error) {
         console.error('Failed to write to log file:', error);
     }
-    
+
     console.log(logEntry.trim());
 }
 
-// Utility function to read config
+// Utility function to read config (with legacy migration & default bootstrap)
 async function readConfig() {
     try {
         const data = await fs.readFile(CONFIG_FILE, 'utf8');
-        return JSON.parse(data);
+        const parsed = JSON.parse(data);
+        if (!parsed.categoryStyles || typeof parsed.categoryStyles !== 'object') {
+            parsed.categoryStyles = {};
+        }
+        return parsed;
     } catch (error) {
         await logMessage(`Error reading config: ${error.message}`, 'error');
-        
-        const oldConfigPath = path.join(__dirname, 'config.json');
+
+        // Attempt migration from legacy root config.json (standalone mode)
+        const oldConfigPath = path.join(DATA_DIR, 'config.json');
         try {
             const oldData = await fs.readFile(oldConfigPath, 'utf8');
+            const parsed = JSON.parse(oldData);
             await logMessage('Found config in old location, migrating...', 'info');
-            await fs.writeFile(CONFIG_FILE, oldData);
+            await fs.mkdir(CONFIG_DIR, { recursive: true });
+            await fs.writeFile(CONFIG_FILE, JSON.stringify(parsed, null, 2), 'utf8');
             await fs.unlink(oldConfigPath);
-            return JSON.parse(oldData);
-        } catch (migrationError) {
-            await logMessage('No config found, creating default', 'info');
+            if (!parsed.categoryStyles || typeof parsed.categoryStyles !== 'object') {
+                parsed.categoryStyles = {};
+            }
+            return parsed;
+        } catch {
+            // Fall through to default config bootstrap
+        }
+
+        // Bootstrap from default_config.json if no config exists
+        try {
+            const defaultData = await fs.readFile(DEFAULT_CONFIG, 'utf8');
+            const parsed = JSON.parse(defaultData);
+            await fs.mkdir(CONFIG_DIR, { recursive: true });
+            await fs.writeFile(CONFIG_FILE, JSON.stringify(parsed, null, 2), 'utf8');
+            await logMessage('Created default configuration file', 'info');
+            if (!parsed.categoryStyles || typeof parsed.categoryStyles !== 'object') {
+                parsed.categoryStyles = {};
+            }
+            return parsed;
+        } catch (defaultError) {
+            await logMessage(`Failed to bootstrap default config: ${defaultError.message}`, 'error');
             throw new Error('Configuration file not found');
         }
     }
 }
 
-// Utility function to write config with backup
-async function writeConfig(config) {
+// Rotate old backup files, keeping only the latest MAX_BACKUPS
+async function rotateBackups() {
     try {
-        const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('T')[0];
-        const backupFile = path.join(BACKUP_DIR, `config-${timestamp}.json`);
-        
+        const files = (await fs.readdir(BACKUP_DIR))
+            .filter(file => ALLOWED_BACKUP_NAME.test(file))
+            .sort((a, b) => b.localeCompare(a));
+
+        for (const stale of files.slice(MAX_BACKUPS)) {
+            await fs.unlink(path.join(BACKUP_DIR, stale)).catch(() => {});
+        }
+    } catch {
+        // Non-fatal
+    }
+}
+
+// Utility function to write config atomically with timestamped backup
+async function writeConfig(config) {
+    if (!isValidConfig(config)) {
+        throw new Error('Invalid configuration format: missing categories object');
+    }
+
+    if (!config.categoryStyles || typeof config.categoryStyles !== 'object') {
+        config.categoryStyles = {};
+    }
+
+    await fs.mkdir(CONFIG_DIR, { recursive: true });
+    await fs.mkdir(BACKUP_DIR, { recursive: true });
+
+    try {
+        // Backup existing config with full timestamp so same-day edits don't overwrite
         try {
             const currentConfig = await fs.readFile(CONFIG_FILE, 'utf8');
-            await fs.writeFile(backupFile, currentConfig);
-            await logMessage(`Config backed up to ${backupFile}`, 'info');
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-').replace('Z', '');
+            const backupFile = path.join(BACKUP_DIR, `config-${stamp}.json`);
+            await fs.writeFile(backupFile, currentConfig, 'utf8');
+            await rotateBackups();
         } catch (backupError) {
-            await logMessage(`Backup failed: ${backupError.message}`, 'error');
+            if (backupError.code !== 'ENOENT') {
+                await logMessage(`Backup failed: ${backupError.message}`, 'error');
+            }
         }
-        
-        await fs.writeFile(CONFIG_FILE, JSON.stringify(config, null, 2));
+
+        // Atomic write via temp file + rename
+        const tempFile = path.join(CONFIG_DIR, `.config.${Date.now()}.tmp`);
+        await fs.writeFile(tempFile, JSON.stringify(config, null, 2), 'utf8');
+        await fs.rename(tempFile, CONFIG_FILE);
         await logMessage('Configuration updated successfully', 'info');
     } catch (error) {
         await logMessage(`Error writing config: ${error.message}`, 'error');
@@ -174,71 +280,42 @@ async function writeConfig(config) {
 
 // Generate unique ID for new apps
 function generateId() {
-    return Date.now().toString(36) + Math.random().toString(36).substr(2);
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 }
 
-// Create .bat file for executable apps
-async function createBatFile(appId, executablePath, appName) {
+// Remove any legacy .bat launcher file safely
+async function deleteLegacyBatFile(appId) {
+    if (!ALLOWED_APP_ID.test(appId)) return;
     try {
-        const batFileName = `${appId}.bat`;
-        const batFilePath = path.join(LAUNCHERS_DIR, batFileName);
-        
-        const escapedPath = executablePath.replace(/"/g, '""');
-        
-        const batContent = `@echo off
-REM Auto-generated launcher for ${appName}
-REM Generated on ${new Date().toISOString()}
-title Launching ${appName}...
+        const batFilePath = path.join(LAUNCHERS_DIR, `${appId}.bat`);
+        if (!isPathInside(LAUNCHERS_DIR, batFilePath)) return;
 
-echo Launching ${appName}...
-start "" "${escapedPath}"
-
-REM Exit after a brief delay
-timeout /t 2 /nobreak >nul
-exit
-`;
-        
-        await fs.writeFile(batFilePath, batContent, 'utf8');
-        await logMessage(`Created launcher: ${batFileName} for ${appName}`, 'info');
-        
-        return batFilePath;
-    } catch (error) {
-        await logMessage(`Failed to create .bat file for ${appName}: ${error.message}`, 'error');
-        throw error;
-    }
-}
-
-// Delete .bat file for executable apps
-async function deleteBatFile(appId) {
-    try {
-        const batFileName = `${appId}.bat`;
-        const batFilePath = path.join(LAUNCHERS_DIR, batFileName);
-        
         try {
             await fs.access(batFilePath);
             await fs.unlink(batFilePath);
-            await logMessage(`Deleted launcher: ${batFileName}`, 'info');
+            await logMessage(`Deleted legacy launcher: ${appId}.bat`, 'info');
         } catch (accessError) {
-            if (accessError.code !== 'ENOENT') {
-                throw accessError;
-            }
+            if (accessError.code !== 'ENOENT') throw accessError;
         }
     } catch (error) {
-        await logMessage(`Failed to delete .bat file for app ID ${appId}: ${error.message}`, 'error');
+        await logMessage(`Failed to delete legacy .bat file for app ID ${appId}: ${error.message}`, 'error');
     }
 }
 
+// API Routes
+
+// Steam metadata lookup
 app.get('/api/steam/:appId', async (req, res) => {
     try {
         const { appId } = req.params;
-        
+
         if (!appId || !/^\d+$/.test(appId)) {
             return res.status(400).json({ error: 'Invalid Steam App ID' });
         }
-        
+
         await logMessage(`Fetching Steam data for App ID: ${appId}`, 'info');
         const steamData = await fetchSteamAppDetails(appId);
-        
+
         if (steamData.success) {
             await logMessage(`Successfully fetched Steam data for: ${steamData.name}`, 'info');
             res.json(steamData);
@@ -251,7 +328,51 @@ app.get('/api/steam/:appId', async (req, res) => {
     }
 });
 
-// API Routes
+// Upload custom icon to user_assets
+app.post('/api/upload-icon', async (req, res) => {
+    try {
+        const { filename, dataUrl } = req.body || {};
+        if (!dataUrl || typeof dataUrl !== 'string') {
+            return res.status(400).json({ error: 'Missing image data' });
+        }
+
+        const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+        if (!match) {
+            return res.status(400).json({ error: 'Invalid image data URL' });
+        }
+
+        const mimeType = match[1].toLowerCase();
+        const ext = ALLOWED_ICON_EXTS[mimeType];
+        if (!ext) {
+            return res.status(400).json({ error: 'Unsupported image format. Use PNG, JPG, GIF, WEBP, or ICO.' });
+        }
+
+        const buffer = Buffer.from(match[2], 'base64');
+        if (buffer.length === 0 || buffer.length > MAX_ICON_BYTES) {
+            return res.status(400).json({ error: 'Image must be smaller than 5 MB' });
+        }
+
+        await fs.mkdir(USER_ASSETS_DIR, { recursive: true });
+
+        const baseName = (typeof filename === 'string' ? path.parse(filename).name : 'icon')
+            .replace(/[^a-zA-Z0-9_-]/g, '_')
+            .slice(0, 40) || 'icon';
+        const storedName = `${baseName}-${Date.now().toString(36)}${ext}`;
+        const destPath = path.join(USER_ASSETS_DIR, storedName);
+
+        if (!isPathInside(USER_ASSETS_DIR, destPath)) {
+            return res.status(400).json({ error: 'Invalid filename' });
+        }
+
+        await fs.writeFile(destPath, buffer);
+        await logMessage(`Uploaded user icon: ${storedName}`, 'info');
+
+        res.json({ success: true, url: `/user-assets/${storedName}` });
+    } catch (error) {
+        await logMessage(`Icon upload failed: ${error.message}`, 'error');
+        res.status(500).json({ error: 'Failed to upload icon' });
+    }
+});
 
 // Get current configuration
 app.get('/api/config', async (req, res) => {
@@ -266,6 +387,9 @@ app.get('/api/config', async (req, res) => {
 // Update entire configuration
 app.put('/api/config', async (req, res) => {
     try {
+        if (!isValidConfig(req.body)) {
+            return res.status(400).json({ error: 'Invalid configuration: must include a categories object' });
+        }
         await writeConfig(req.body);
         res.json({ success: true, message: 'Configuration updated successfully' });
     } catch (error) {
@@ -278,31 +402,41 @@ app.get('/api/backups', async (req, res) => {
     try {
         const files = await fs.readdir(BACKUP_DIR);
         const backups = files
-            .filter(file => file.startsWith('config-') && file.endsWith('.json'))
+            .filter(file => ALLOWED_BACKUP_NAME.test(file))
             .map(file => ({
                 filename: file,
                 date: file.replace('config-', '').replace('.json', '')
             }))
             .sort((a, b) => b.date.localeCompare(a.date));
-        
+
         res.json(backups);
     } catch (error) {
         res.status(500).json({ error: 'Failed to list backups' });
     }
 });
 
-// Restore from backup
+// Restore from backup (strictly validated against path traversal)
 app.post('/api/restore/:filename', async (req, res) => {
     try {
         const { filename } = req.params;
+        if (!filename || !ALLOWED_BACKUP_NAME.test(filename)) {
+            return res.status(400).json({ error: 'Invalid backup filename' });
+        }
+
         const backupFile = path.join(BACKUP_DIR, filename);
-        
+        if (!isPathInside(BACKUP_DIR, backupFile)) {
+            return res.status(400).json({ error: 'Invalid backup path' });
+        }
+
         const backupData = await fs.readFile(backupFile, 'utf8');
         const backupConfig = JSON.parse(backupData);
-        
+        if (!isValidConfig(backupConfig)) {
+            return res.status(400).json({ error: 'Backup file does not contain a valid configuration' });
+        }
+
         await writeConfig(backupConfig);
         await logMessage(`Restored configuration from backup: ${filename}`, 'info');
-        
+
         res.json({ success: true, message: 'Configuration restored successfully' });
     } catch (error) {
         await logMessage(`Restore failed: ${error.message}`, 'error');
@@ -313,37 +447,27 @@ app.post('/api/restore/:filename', async (req, res) => {
 // Add new app to a category
 app.post('/api/apps', async (req, res) => {
     try {
-        const { category, app } = req.body;
-        
-        if (!category || !app) {
+        const { category, app: newApp } = req.body || {};
+
+        if (!category || !newApp || typeof newApp !== 'object') {
             return res.status(400).json({ error: 'Category and app data are required' });
         }
 
         const config = await readConfig();
-        
+
         if (!config.categories[category]) {
             config.categories[category] = [];
         }
 
-        app.id = generateId();
-        
-        if (app.type === 'executable' && app.path) {
-            try {
-                const batFilePath = await createBatFile(app.id, app.path, app.name);
-                app.batFile = path.relative(__dirname, batFilePath);
-                await logMessage(`Created .bat launcher for executable: ${app.name}`, 'info');
-            } catch (batError) {
-                await logMessage(`Failed to create .bat file for ${app.name}: ${batError.message}`, 'error');
-                return res.status(500).json({ error: 'Failed to create launcher file for executable' });
-            }
-        }
-        
-        config.categories[category].push(app);
-        
+        newApp.id = generateId();
+        delete newApp.batFile;
+
+        config.categories[category].push(newApp);
+
         await writeConfig(config);
-        await logMessage(`Added app "${app.name}" to category "${category}"`, 'info');
-        
-        res.json({ success: true, message: 'App added successfully', app });
+        await logMessage(`Added app "${newApp.name}" to category "${category}"`, 'info');
+
+        res.json({ success: true, message: 'App added successfully', app: newApp });
     } catch (error) {
         await logMessage(`Failed to add app: ${error.message}`, 'error');
         res.status(500).json({ error: error.message });
@@ -354,55 +478,51 @@ app.post('/api/apps', async (req, res) => {
 app.put('/api/apps/:id', async (req, res) => {
     try {
         const { id } = req.params;
-        const { category, app } = req.body;
-        
+        const { category, app: updatedApp } = req.body || {};
+
+        if (!updatedApp || typeof updatedApp !== 'object') {
+            return res.status(400).json({ error: 'App data is required' });
+        }
+
         const config = await readConfig();
         let found = false;
         let oldCategory = '';
-        let oldApp = null;
-        
+
         for (const [catName, apps] of Object.entries(config.categories)) {
             const appIndex = apps.findIndex(a => a.id === id);
             if (appIndex !== -1) {
                 oldCategory = catName;
-                oldApp = apps[appIndex];
-                
-                if (app.type === 'executable' && app.path) {
-                    await deleteBatFile(id);
-                    
-                    try {
-                        const batFilePath = await createBatFile(id, app.path, app.name);
-                        app.batFile = path.relative(__dirname, batFilePath);
-                    } catch (batError) {
-                        await logMessage(`Failed to create .bat file for ${app.name}: ${batError.message}`, 'error');
-                        return res.status(500).json({ error: 'Failed to create launcher file for executable' });
-                    }
-                } else if (oldApp.type === 'executable') {
-                    await deleteBatFile(id);
-                    delete app.batFile;
+                const oldApp = apps[appIndex];
+
+                // Clean up any legacy .bat file from previous versions
+                if (oldApp.type === 'executable') {
+                    await deleteLegacyBatFile(id);
                 }
-                
+                delete updatedApp.batFile;
+
+                const savedApp = { ...updatedApp, id };
+
                 if (category && category !== catName) {
                     apps.splice(appIndex, 1);
                     if (!config.categories[category]) {
                         config.categories[category] = [];
                     }
-                    config.categories[category].push({ ...app, id });
+                    config.categories[category].push(savedApp);
                 } else {
-                    config.categories[catName][appIndex] = { ...app, id };
+                    config.categories[catName][appIndex] = savedApp;
                 }
                 found = true;
                 break;
             }
         }
-        
+
         if (!found) {
             return res.status(404).json({ error: 'App not found' });
         }
-        
+
         await writeConfig(config);
-        await logMessage(`Updated app "${app.name}" (moved from "${oldCategory}" to "${category}")`, 'info');
-        
+        await logMessage(`Updated app "${updatedApp.name}" (from "${oldCategory}" to "${category || oldCategory}")`, 'info');
+
         res.json({ success: true, message: 'App updated successfully' });
     } catch (error) {
         await logMessage(`Failed to update app: ${error.message}`, 'error');
@@ -414,45 +534,38 @@ app.put('/api/apps/:id', async (req, res) => {
 app.post('/api/apps/:id/move', async (req, res) => {
     try {
         const { id } = req.params;
-        const { category, direction } = req.body;
-        
+        const { category, direction } = req.body || {};
+
         if (!category || !direction || !['left', 'right'].includes(direction)) {
             return res.status(400).json({ error: 'Category and valid direction (left/right) are required' });
         }
 
         const config = await readConfig();
-        
+
         if (!config.categories[category]) {
             return res.status(404).json({ error: 'Category not found' });
         }
 
         const apps = config.categories[category];
-        const currentIndex = apps.findIndex(app => app.id === id);
-        
+        const currentIndex = apps.findIndex(a => a.id === id);
+
         if (currentIndex === -1) {
             return res.status(404).json({ error: 'App not found in specified category' });
         }
 
-        let newIndex;
-        if (direction === 'left') {
-            newIndex = currentIndex - 1;
-        } else { // direction === 'right'
-            newIndex = currentIndex + 1;
-        }
+        const newIndex = direction === 'left' ? currentIndex - 1 : currentIndex + 1;
 
-        // Check if move is valid
         if (newIndex < 0 || newIndex >= apps.length) {
             return res.status(400).json({ error: `Cannot move app ${direction} - already at boundary` });
         }
 
-        // Swap the apps
         [apps[currentIndex], apps[newIndex]] = [apps[newIndex], apps[currentIndex]];
-        
+
         await writeConfig(config);
         await logMessage(`Moved app "${apps[newIndex].name}" ${direction} in category "${category}"`, 'info');
-        
-        res.json({ 
-            success: true, 
+
+        res.json({
+            success: true,
             message: `App moved ${direction} successfully`,
             newPosition: newIndex
         });
@@ -469,29 +582,27 @@ app.delete('/api/apps/:id', async (req, res) => {
         const config = await readConfig();
         let found = false;
         let deletedApp = null;
-        
-        for (const [catName, apps] of Object.entries(config.categories)) {
+
+        for (const apps of Object.values(config.categories)) {
             const appIndex = apps.findIndex(a => a.id === id);
             if (appIndex !== -1) {
                 deletedApp = apps[appIndex];
-                
                 if (deletedApp.type === 'executable') {
-                    await deleteBatFile(id);
+                    await deleteLegacyBatFile(id);
                 }
-                
                 apps.splice(appIndex, 1);
                 found = true;
                 break;
             }
         }
-        
+
         if (!found) {
             return res.status(404).json({ error: 'App not found' });
         }
-        
+
         await writeConfig(config);
-        await logMessage(`Deleted app "${deletedApp.name}" and associated launcher`, 'info');
-        
+        await logMessage(`Deleted app "${deletedApp.name}"`, 'info');
+
         res.json({ success: true, message: 'App deleted successfully' });
     } catch (error) {
         await logMessage(`Failed to delete app: ${error.message}`, 'error');
@@ -502,14 +613,14 @@ app.delete('/api/apps/:id', async (req, res) => {
 // Create new category
 app.post('/api/categories', async (req, res) => {
     try {
-        const { name } = req.body;
-        
+        const name = (req.body?.name || '').trim();
+
         if (!name) {
             return res.status(400).json({ error: 'Category name is required' });
         }
 
         const config = await readConfig();
-        
+
         if (config.categories[name]) {
             return res.status(400).json({ error: 'Category already exists' });
         }
@@ -517,7 +628,7 @@ app.post('/api/categories', async (req, res) => {
         config.categories[name] = [];
         await writeConfig(config);
         await logMessage(`Created category "${name}"`, 'info');
-        
+
         res.json({ success: true, message: 'Category created successfully' });
     } catch (error) {
         await logMessage(`Failed to create category: ${error.message}`, 'error');
@@ -530,23 +641,26 @@ app.delete('/api/categories/:name', async (req, res) => {
     try {
         const { name } = req.params;
         const config = await readConfig();
-        
+
         if (!config.categories[name]) {
             return res.status(404).json({ error: 'Category not found' });
         }
 
         const apps = config.categories[name];
-        for (const app of apps) {
-            if (app.type === 'executable') {
-                await deleteBatFile(app.id);
+        for (const a of apps) {
+            if (a.type === 'executable') {
+                await deleteLegacyBatFile(a.id);
             }
         }
 
         const appCount = apps.length;
         delete config.categories[name];
+        if (config.categoryStyles) {
+            delete config.categoryStyles[name];
+        }
         await writeConfig(config);
-        await logMessage(`Deleted category "${name}" with ${appCount} apps and associated launchers`, 'info');
-        
+        await logMessage(`Deleted category "${name}" with ${appCount} apps`, 'info');
+
         res.json({ success: true, message: 'Category deleted successfully' });
     } catch (error) {
         await logMessage(`Failed to delete category: ${error.message}`, 'error');
@@ -558,7 +672,7 @@ app.delete('/api/categories/:name', async (req, res) => {
 app.put('/api/categories/:name/style', async (req, res) => {
     try {
         const { name } = req.params;
-        const { style } = req.body;
+        const { style } = req.body || {};
         const config = await readConfig();
         if (!config.categories[name]) {
             return res.status(404).json({ error: 'Category not found' });
@@ -567,6 +681,7 @@ app.put('/api/categories/:name/style', async (req, res) => {
         if (!allowedStyles.includes(style)) {
             return res.status(400).json({ error: `Invalid style. Must be one of: ${allowedStyles.join(', ')}` });
         }
+        config.categoryStyles = config.categoryStyles || {};
         config.categoryStyles[name] = style;
         await writeConfig(config);
         await logMessage(`Updated style for category "${name}" to "${style}"`, 'info');
@@ -577,55 +692,59 @@ app.put('/api/categories/:name/style', async (req, res) => {
     }
 });
 
-// Launch application endpoint
+// Launch application directly without .bat shell interpolation
 app.post('/api/launch/:id', async (req, res) => {
     try {
         const { id } = req.params;
         const config = await readConfig();
-        
+
         let targetApp = null;
         for (const apps of Object.values(config.categories)) {
-            const app = apps.find(a => a.id === id);
-            if (app) {
-                targetApp = app;
+            const found = apps.find(a => a.id === id);
+            if (found) {
+                targetApp = found;
                 break;
             }
         }
-        
+
         if (!targetApp) {
             return res.status(404).json({ error: 'App not found' });
         }
-        
-        if (targetApp.type === 'executable') {
-            const batFileName = `${id}.bat`;
-            const batFilePath = path.join(LAUNCHERS_DIR, batFileName);
-            
-            try {
-                await fs.access(batFilePath);
-            } catch (accessError) {
-                await logMessage(`Launcher file not found: ${batFilePath}`, 'error');
-                return res.status(404).json({ error: 'Launcher file not found. Try editing and re-saving this app.' });
-            }
-            
-            try {
-                const child = spawn('cmd.exe', ['/c', batFilePath], {
-                    detached: true,
-                    stdio: 'ignore'
-                });
-                
-                child.unref();
-                
-                await logMessage(`Launched executable: ${targetApp.name} via ${batFileName}`, 'info');
-                res.json({ success: true, message: `Launched ${targetApp.name}` });
-                
-            } catch (execError) {
-                await logMessage(`Failed to execute ${batFileName}: ${execError.message}`, 'error');
-                res.status(500).json({ error: 'Failed to launch application' });
-            }
-        } else {
-            res.status(400).json({ error: 'App is not an executable type' });
+
+        if (targetApp.type !== 'executable') {
+            return res.status(400).json({ error: 'App is not an executable type' });
         }
-        
+
+        const exePath = (targetApp.path || '').trim();
+        if (!exePath) {
+            return res.status(400).json({ error: 'No executable path specified for this app' });
+        }
+
+        try {
+            await fs.access(exePath);
+        } catch {
+            await logMessage(`Executable not found: ${exePath}`, 'error');
+            return res.status(404).json({ error: `Executable not found at "${exePath}"` });
+        }
+
+        const args = Array.isArray(targetApp.args) ? targetApp.args.map(String) : [];
+        const cwd = path.dirname(exePath);
+
+        const child = spawn(exePath, args, {
+            cwd,
+            detached: true,
+            stdio: 'ignore',
+            shell: false,
+            windowsHide: false
+        });
+
+        child.on('error', (spawnErr) => {
+            logMessage(`Spawn error for ${targetApp.name}: ${spawnErr.message}`, 'error');
+        });
+        child.unref();
+
+        await logMessage(`Launched executable: ${targetApp.name} (${exePath})`, 'info');
+        res.json({ success: true, message: `Launched ${targetApp.name}` });
     } catch (error) {
         await logMessage(`Launch endpoint error: ${error.message}`, 'error');
         res.status(500).json({ error: 'Failed to launch application' });
@@ -638,19 +757,19 @@ app.get('/api/status', async (req, res) => {
         const config = await readConfig();
         const totalApps = Object.values(config.categories).reduce((sum, apps) => sum + apps.length, 0);
         const totalCategories = Object.keys(config.categories).length;
-        
+
         let backupCount = 0;
         try {
             const backupFiles = await fs.readdir(BACKUP_DIR);
-            backupCount = backupFiles.filter(f => f.endsWith('.json')).length;
-        } catch (e) {}
-        
+            backupCount = backupFiles.filter(f => ALLOWED_BACKUP_NAME.test(f)).length;
+        } catch {}
+
         let launcherCount = 0;
         try {
             const launcherFiles = await fs.readdir(LAUNCHERS_DIR);
             launcherCount = launcherFiles.filter(f => f.endsWith('.bat')).length;
-        } catch (e) {}
-        
+        } catch {}
+
         res.json({
             status: 'running',
             uptime: process.uptime(),
@@ -667,37 +786,30 @@ app.get('/api/status', async (req, res) => {
     }
 });
 
-// Clean up orphaned .bat files
+// Clean up legacy/orphaned .bat files
 app.post('/api/cleanup-launchers', async (req, res) => {
     try {
-        const config = await readConfig();
-        const activeAppIds = new Set();
-        
-        for (const apps of Object.values(config.categories)) {
-            for (const app of apps) {
-                if (app.type === 'executable') {
-                    activeAppIds.add(app.id);
+        let deletedCount = 0;
+        try {
+            const launcherFiles = await fs.readdir(LAUNCHERS_DIR);
+            const batFiles = launcherFiles.filter(file => file.endsWith('.bat'));
+
+            for (const batFile of batFiles) {
+                const target = path.join(LAUNCHERS_DIR, batFile);
+                if (isPathInside(LAUNCHERS_DIR, target)) {
+                    await fs.unlink(target);
+                    deletedCount++;
+                    await logMessage(`Cleaned up legacy launcher: ${batFile}`, 'info');
                 }
             }
+        } catch (err) {
+            if (err.code !== 'ENOENT') throw err;
         }
-        
-        const launcherFiles = await fs.readdir(LAUNCHERS_DIR);
-        const batFiles = launcherFiles.filter(file => file.endsWith('.bat'));
-        
-        let deletedCount = 0;
-        for (const batFile of batFiles) {
-            const appId = path.basename(batFile, '.bat');
-            if (!activeAppIds.has(appId)) {
-                await fs.unlink(path.join(LAUNCHERS_DIR, batFile));
-                deletedCount++;
-                await logMessage(`Cleaned up orphaned launcher: ${batFile}`, 'info');
-            }
-        }
-        
-        res.json({ 
-            success: true, 
-            message: `Cleaned up ${deletedCount} orphaned launcher files`,
-            deletedCount 
+
+        res.json({
+            success: true,
+            message: `Cleaned up ${deletedCount} legacy launcher file${deletedCount === 1 ? '' : 's'}`,
+            deletedCount
         });
     } catch (error) {
         await logMessage(`Failed to cleanup launchers: ${error.message}`, 'error');
@@ -705,33 +817,22 @@ app.post('/api/cleanup-launchers', async (req, res) => {
     }
 });
 
-// Serve the main application
-app.get('/', (req, res) => {
-    res.sendFile(path.join(staticDir, 'index.html'));
-});
-
-// Error handling middleware
-app.use((err, req, res, next) => {
-    logMessage(`Server error: ${err.message}`, 'error');
-    res.status(500).json({ error: 'Internal server error' });
-});
-
 // Weather API helper function
 async function fetchWeatherData(apiKey, location, units = 'metric') {
     return new Promise((resolve, reject) => {
-        const url = `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(location)}&appid=${apiKey}&units=${units}`;
-        
+        const url = `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(location)}&appid=${encodeURIComponent(apiKey)}&units=${encodeURIComponent(units)}`;
+
         https.get(url, (res) => {
             let data = '';
-            
+
             res.on('data', (chunk) => {
                 data += chunk;
             });
-            
+
             res.on('end', () => {
                 try {
                     const response = JSON.parse(data);
-                    
+
                     if (response.cod === 200) {
                         resolve({
                             success: true,
@@ -764,26 +865,25 @@ async function fetchWeatherData(apiKey, location, units = 'metric') {
 app.get('/api/weather', async (req, res) => {
     try {
         const config = await readConfig();
-        
+
         if (!config.weather || !config.weather.enabled) {
             return res.status(404).json({ error: 'Weather feature is disabled' });
         }
-        
+
         if (!config.weather.apiKey || config.weather.apiKey === 'YOUR_OPENWEATHER_API_KEY') {
             return res.status(400).json({ error: 'Weather API key not configured' });
         }
-        
+
         if (!config.weather.location) {
             return res.status(400).json({ error: 'Weather location not configured' });
         }
-        
 
         const weatherData = await fetchWeatherData(
-            config.weather.apiKey, 
-            config.weather.location, 
+            config.weather.apiKey,
+            config.weather.location,
             config.weather.units || 'metric'
         );
-        
+
         if (weatherData.success) {
             res.json(weatherData);
         } else {
@@ -798,7 +898,7 @@ app.get('/api/weather', async (req, res) => {
 app.get('/api/weather/test', async (req, res) => {
     try {
         const config = await readConfig();
-        
+
         const testResult = {
             timestamp: new Date().toISOString(),
             configExists: !!config.weather,
@@ -809,13 +909,9 @@ app.get('/api/weather/test', async (req, res) => {
             units: config.weather?.units || 'Not set',
             updateInterval: config.weather?.updateInterval || 'Not set'
         };
-        
-        console.log('Weather test result:', testResult);
-        
-        // If everything looks good, try a test API call
+
         if (testResult.weatherEnabled && testResult.hasApiKey && config.weather.location) {
             try {
-                console.log('Attempting test weather API call...');
                 const weatherData = await fetchWeatherData(
                     config.weather.apiKey,
                     config.weather.location,
@@ -832,16 +928,26 @@ app.get('/api/weather/test', async (req, res) => {
             testResult.apiCallResult = 'SKIPPED';
             testResult.apiError = 'Missing required configuration';
         }
-        
+
         res.json(testResult);
     } catch (error) {
-        console.error('Weather test endpoint error:', error);
-        res.status(500).json({ 
-            error: 'Test failed', 
+        res.status(500).json({
+            error: 'Test failed',
             message: error.message,
             timestamp: new Date().toISOString()
         });
     }
+});
+
+// Serve the main application
+app.get('/', (req, res) => {
+    res.sendFile(path.join(staticDir, 'index.html'));
+});
+
+// Error handling middleware
+app.use((err, req, res, next) => {
+    logMessage(`Server error: ${err.message}`, 'error');
+    res.status(500).json({ error: 'Internal server error' });
 });
 
 // Initialize and start server
@@ -849,24 +955,24 @@ async function startServer() {
     try {
         await ensureDirectories();
         await logMessage('Easy HTUI server starting...', 'info');
-        
-        app.listen(PORT, () => {
-            logMessage(`Server running on http://localhost:${PORT}`, 'info');
-            console.log('Access the app at: http://localhost:' + PORT);
+
+        return await new Promise((resolve, reject) => {
+            const server = app.listen(PORT, HOST, () => {
+                logMessage(`Server running on http://${HOST}:${PORT}`, 'info');
+                console.log(`Access the app at: http://${HOST}:${PORT}`);
+                resolve(server);
+            });
+            server.on('error', reject);
         });
     } catch (error) {
         await logMessage(`Failed to start server: ${error.message}`, 'error');
-        // Only exit the process when running standalone — inside Electron,
-        // throw so main.js can show a proper error dialog.
         if (require.main === module) {
             process.exit(1);
-        } else {
-            throw error;
         }
+        throw error;
     }
 }
 
-// Graceful shutdown — only handle SIGINT when running standalone
 if (require.main === module) {
     process.on('SIGINT', async () => {
         await logMessage('Shutting down server...', 'info');
@@ -874,8 +980,11 @@ if (require.main === module) {
     });
 }
 
-if (require.main === module) {
-    startServer();
-} else {
-    startServer();
+const serverPromise = startServer();
+if (require.main !== module) {
+    serverPromise.catch((err) => {
+        console.error('Failed to start embedded server:', err);
+    });
 }
+
+module.exports = { app, serverPromise };

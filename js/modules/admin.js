@@ -1,5 +1,6 @@
 // Admin module - handles admin mode, CRUD operations, and forms
 import { AppState } from '../app.js';
+import { escapeHtml } from './utils.js';
 
 export class AdminManager {
     constructor(app) {
@@ -90,6 +91,7 @@ export class AdminManager {
                 <option value="">Default</option>
                 <option value="compact">Compact</option>
                 <option value="portrait">Portrait</option>
+                <option value="landscape">Landscape</option>
                 <option value="list">List</option>
                 <option value="large">Large</option>
                 <option value="minimal">Minimal</option>
@@ -232,7 +234,13 @@ export class AdminManager {
                     </div>
                     
                     <label>URL/Path: <input type="text" name="path" id="path-input" placeholder="URL or file path" required></label>
-                    <label>Icon URL: <input type="text" name="icon" id="icon-input" placeholder="Optional icon URL"></label>
+                    <label>Icon URL:
+                        <div class="input-with-action">
+                            <input type="text" name="icon" id="icon-input" placeholder="Optional icon URL or upload">
+                            <button type="button" class="secondary-btn" onclick="window.app.admin.triggerIconUpload()">Upload</button>
+                            <input type="file" id="icon-upload-input" accept="image/png,image/jpeg,image/gif,image/webp,image/x-icon,.ico" style="display: none;">
+                        </div>
+                    </label>
                     
                     <label id="colors-label">Background Colors (not applied to Games):
                         <div class="color-inputs">
@@ -250,7 +258,7 @@ export class AdminManager {
                     <label>Category: 
                         <select name="category" id="category-select" onchange="window.app.admin.toggleColorInputs(this)" required>
                             ${Object.keys(AppState.config.categories).map(cat => 
-                                `<option value="${cat}">${cat}</option>`
+                                `<option value="${escapeHtml(cat)}">${escapeHtml(cat)}</option>`
                             ).join('')}
                         </select>
                     </label>
@@ -263,6 +271,7 @@ export class AdminManager {
         `;
         
         this.showFormModal(formHtml);
+        this.bindIconUpload();
         
         // Initialize color input visibility
         setTimeout(() => {
@@ -308,7 +317,7 @@ export class AdminManager {
                 this.app.renderApps();
                 this.closeModal();
                 if (appData.type === 'executable') {
-                    this.app.showMessage('App added successfully! A launcher file has been created for your executable.');
+                    this.app.showMessage('App added successfully!');
                 } else {
                     this.app.showMessage('App added successfully!');
                 }
@@ -332,31 +341,54 @@ export class AdminManager {
             }
         }
         
+        const steamMatch = app.type === 'steam' && app.path ? String(app.path).match(/(\d+)/) : null;
+        const steamAppId = steamMatch ? steamMatch[1] : '';
+
         const formHtml = `
             <div class="form-container">
                 <h3>Edit App</h3>
                 <form id="edit-app-form">
-                    <label>Name: <input type="text" name="name" value="${app.name}" required></label>
+                    <label>Name: <input type="text" name="name" value="${escapeHtml(app.name)}" required></label>
                     <label>Type: 
-                        <select name="type" onchange="window.app.admin.togglePathPlaceholder(this)" required>
+                        <select name="type" onchange="window.app.admin.toggleAppTypeFields(this)" required>
                             <option value="website" ${app.type === 'website' ? 'selected' : ''}>Website</option>
                             <option value="steam" ${app.type === 'steam' ? 'selected' : ''}>Steam Game</option>
                             <option value="epic" ${app.type === 'epic' ? 'selected' : ''}>Epic Games</option>
                             <option value="executable" ${app.type === 'executable' ? 'selected' : ''}>Executable (.exe)</option>
                         </select>
                     </label>
-                    <label>URL/Path: <input type="text" name="path" id="path-input" value="${app.path || app.url || ''}" required></label>
-                    <label>Icon URL: <input type="text" name="icon" value="${app.icon || ''}" placeholder="Optional icon URL"></label>
+                    
+                    <div id="steam-fields" style="display: ${app.type === 'steam' ? 'block' : 'none'};">
+                        <label>Steam App ID:
+                            <div style="display: flex; gap: 10px; align-items: center;">
+                                <input type="text" id="steam-app-id" value="${escapeHtml(steamAppId)}" placeholder="e.g., 1086940 for Baldur's Gate 3" style="flex: 1;">
+                                <button type="button" id="fetch-steam-btn" onclick="window.app.admin.fetchAndPopulateSteamData()">Fetch Info</button>
+                            </div>
+                        </label>
+                        <div id="steam-loading" style="display: none; text-align: center; padding: 10px;">
+                            <div style="display: inline-block; width: 20px; height: 20px; border: 2px solid rgba(255,255,255,0.3); border-top: 2px solid white; border-radius: 50%; animation: spin 1s linear infinite;"></div>
+                            <span style="margin-left: 10px;">Fetching Steam data...</span>
+                        </div>
+                    </div>
+
+                    <label>URL/Path: <input type="text" name="path" id="path-input" value="${escapeHtml(app.path || app.url || '')}" required></label>
+                    <label>Icon URL:
+                        <div class="input-with-action">
+                            <input type="text" name="icon" id="icon-input" value="${escapeHtml(app.icon || '')}" placeholder="Optional icon URL or upload">
+                            <button type="button" class="secondary-btn" onclick="window.app.admin.triggerIconUpload()">Upload</button>
+                            <input type="file" id="icon-upload-input" accept="image/png,image/jpeg,image/gif,image/webp,image/x-icon,.ico" style="display: none;">
+                        </div>
+                    </label>
                     
                     <label id="colors-label">Background Colors (not applied to Games):
                         <div class="color-inputs">
                             <div class="color-input-group">
                                 <label>Color 1</label>
-                                <input type="color" name="color1" value="${app.color1 || '#2196F3'}">
+                                <input type="color" name="color1" value="${escapeHtml(app.color1 || '#2196F3')}">
                             </div>
                             <div class="color-input-group">
                                 <label>Color 2</label>
-                                <input type="color" name="color2" value="${app.color2 || '#1976D2'}">
+                                <input type="color" name="color2" value="${escapeHtml(app.color2 || '#1976D2')}">
                             </div>
                         </div>
                     </label>
@@ -364,7 +396,7 @@ export class AdminManager {
                     <label>Category: 
                         <select name="category" id="category-select" onchange="window.app.admin.toggleColorInputs(this)" required>
                             ${Object.keys(AppState.config.categories).map(cat => 
-                                `<option value="${cat}" ${cat === currentCategory ? 'selected' : ''}>${cat}</option>`
+                                `<option value="${escapeHtml(cat)}" ${cat === currentCategory ? 'selected' : ''}>${escapeHtml(cat)}</option>`
                             ).join('')}
                         </select>
                     </label>
@@ -377,6 +409,7 @@ export class AdminManager {
         `;
         
         this.showFormModal(formHtml);
+        this.bindIconUpload();
         
         // Set initial placeholder and color input visibility
         setTimeout(() => {
@@ -435,7 +468,8 @@ export class AdminManager {
 
     // Delete app
     async deleteApp(appId) {
-        if (!confirm('Are you sure you want to delete this app?')) return;
+        const confirmed = await this.showConfirmModal('Are you sure you want to delete this app?');
+        if (!confirmed) return;
         
         try {
             const response = await fetch(`/api/apps/${appId}`, {
@@ -506,7 +540,8 @@ export class AdminManager {
 
     // Delete category
     async deleteCategory(categoryName) {
-        if (!confirm(`Are you sure you want to delete the "${categoryName}" category and all its apps?`)) return;
+        const confirmed = await this.showConfirmModal(`Are you sure you want to delete the "${categoryName}" category and all its apps?`);
+        if (!confirmed) return;
         
         try {
             const response = await fetch(`/api/categories/${encodeURIComponent(categoryName)}`, {
@@ -537,6 +572,7 @@ export class AdminManager {
 
             const result = await response.json();
             if (response.ok) {
+                AppState.config.categoryStyles = AppState.config.categoryStyles || {};
                 AppState.config.categoryStyles[categoryName] = style;
                 this.app.renderApps();
                 this.app.showBriefMessage(`Style updated to ${style || 'default'}`);
@@ -681,7 +717,7 @@ export class AdminManager {
                 <h3>App Settings</h3>
                 <form id="settings-form">
                     <label>Global Hotkey: 
-                        <input type="text" name="hotkey" value="${currentHotkey}" required>
+                        <input type="text" name="hotkey" value="${escapeHtml(currentHotkey)}" required>
                         <small style="color: rgba(255,255,255,0.7); font-size: 0.8rem;">
                             E.g. "Alt+\`", "CommandOrControl+X", "Shift+Space"
                         </small>
@@ -807,7 +843,8 @@ export class AdminManager {
 
     // Cleanup functions
     async cleanupLaunchers() {
-        if (!confirm('This will remove any orphaned launcher files. Continue?')) return;
+        const confirmed = await this.showConfirmModal('This will remove any legacy launcher files. Continue?');
+        if (!confirmed) return;
         
         try {
             const response = await fetch('/api/cleanup-launchers', {
@@ -826,6 +863,91 @@ export class AdminManager {
         }
     }
 
+    // Local icon upload helpers
+    triggerIconUpload() {
+        const input = document.getElementById('icon-upload-input');
+        if (input) input.click();
+    }
+
+    bindIconUpload() {
+        const input = document.getElementById('icon-upload-input');
+        if (!input) return;
+
+        input.addEventListener('change', async () => {
+            const file = input.files?.[0];
+            if (!file) return;
+
+            if (file.size > 5 * 1024 * 1024) {
+                this.app.showError('Image must be smaller than 5 MB');
+                input.value = '';
+                return;
+            }
+
+            try {
+                const dataUrl = await new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(reader.result);
+                    reader.onerror = () => reject(new Error('Failed to read image file'));
+                    reader.readAsDataURL(file);
+                });
+
+                const response = await fetch('/api/upload-icon', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ filename: file.name, dataUrl })
+                });
+
+                const result = await response.json();
+                if (!response.ok) {
+                    throw new Error(result.error || 'Failed to upload icon');
+                }
+
+                const iconInput = document.getElementById('icon-input');
+                if (iconInput) iconInput.value = result.url;
+                this.app.showBriefMessage('Icon uploaded!');
+            } catch (err) {
+                this.app.showError('Icon upload failed: ' + err.message);
+            } finally {
+                input.value = '';
+            }
+        });
+    }
+
+    // Custom confirmation modal (works in fullscreen/kiosk without native dialogs)
+    showConfirmModal(message) {
+        return new Promise((resolve) => {
+            const existing = document.getElementById('confirm-modal');
+            if (existing) existing.remove();
+
+            const modal = document.createElement('div');
+            modal.id = 'confirm-modal';
+            modal.className = 'modal confirm-modal';
+            modal.innerHTML = `
+                <div class="modal-content">
+                    <h3>Confirm</h3>
+                    <p>${escapeHtml(message)}</p>
+                    <div class="form-buttons" style="justify-content: center;">
+                        <button type="button" class="danger-btn" id="confirm-yes-btn">Confirm</button>
+                        <button type="button" id="confirm-no-btn">Cancel</button>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(modal);
+            document.body.classList.add('modal-open');
+
+            const cleanup = (value) => {
+                modal.remove();
+                if (!document.getElementById('form-modal')) {
+                    document.body.classList.remove('modal-open');
+                }
+                resolve(value);
+            };
+
+            document.getElementById('confirm-yes-btn').addEventListener('click', () => cleanup(true));
+            document.getElementById('confirm-no-btn').addEventListener('click', () => cleanup(false));
+        });
+    }
+
     // Modal functions
     showFormModal(html) {
         const existing = document.getElementById('form-modal');
@@ -840,13 +962,14 @@ export class AdminManager {
 
         // Disable scrolling on body
         document.body.classList.add('modal-open');
-
-        
     }
 
     closeModal() {
         const formModal = document.getElementById('form-modal');
         if (formModal) formModal.remove();
+
+        const confirmModal = document.getElementById('confirm-modal');
+        if (confirmModal) confirmModal.remove();
         
         const errorModal = document.getElementById('error-modal');
         if (errorModal) errorModal.classList.add('hidden');

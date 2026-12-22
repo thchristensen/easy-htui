@@ -1,5 +1,6 @@
 // Navigation module - handles keyboard and gamepad navigation
 import { AppState } from '../app.js';
+import { isModalOpen } from './utils.js';
 
 export class NavigationManager {
     constructor(app) {
@@ -15,12 +16,17 @@ export class NavigationManager {
 
     // Update list of focusable elements
     updateFocusableElements() {
+        const previousIndex = this.currentFocusIndex;
         this.focusableElements = Array.from(document.querySelectorAll('.app-card'));
-        this.currentFocusIndex = 0;
+        if (this.focusableElements.length === 0) {
+            this.currentFocusIndex = 0;
+            return;
+        }
+        this.currentFocusIndex = Math.min(previousIndex, this.focusableElements.length - 1);
         
-        // Focus first element if in navigation mode
-        if (AppState.isNavigationMode && this.focusableElements.length > 0) {
-            this.focusElement(0);
+        // Focus element if in navigation mode
+        if (AppState.isNavigationMode) {
+            this.focusElement(this.currentFocusIndex);
         }
     }
 
@@ -291,13 +297,13 @@ isInGlobalTopRow(element) {
             // If no target found, don't move
             if (result.index === -1) return;
             
-            const bestIndex = result.index;
+            const targetIndex = result.index;
             const sameRow = result.sameRow;
             
             // Focus with appropriate scrolling based on row change
-            if (bestIndex !== this.currentFocusIndex) {
+            if (targetIndex !== this.currentFocusIndex) {
                 const oldIndex = this.currentFocusIndex;
-                this.currentFocusIndex = bestIndex;
+                this.currentFocusIndex = targetIndex;
                 const element = this.focusableElements[this.currentFocusIndex];
                 
                 // Remove focus from old element
@@ -419,17 +425,28 @@ isInGlobalTopRow(element) {
                 return;
             }
 
-            // Admin mode shortcut
-            if (e.ctrlKey && e.key === 'a') {
+            const activeTag = document.activeElement?.tagName;
+            const isFormControl = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+            const modalOpen = isModalOpen();
+
+            // Admin mode shortcut (don't steal Ctrl+A "Select All" inside inputs)
+            if (e.ctrlKey && e.key.toLowerCase() === 'a' && !isFormControl && !modalOpen) {
                 e.preventDefault();
                 this.app.admin.toggleAdminMode();
                 return;
             }
+
+            // While a modal is open, only handle Escape to close it
+            if (modalOpen) {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    this.app.admin.closeModal();
+                }
+                return;
+            }
             
-            // Don't interfere with search input or form inputs
-            if (document.activeElement === this.app.searchInput || 
-                document.activeElement.tagName === 'INPUT' ||
-                document.activeElement.tagName === 'SELECT') {
+            // Don't interfere with search input
+            if (document.activeElement === this.app.searchInput || isFormControl) {
                 if (e.key === 'Escape') {
                     this.app.searchInput.value = '';
                     this.app.handleSearch();

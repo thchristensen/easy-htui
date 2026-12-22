@@ -2,6 +2,7 @@
 import { NavigationManager } from './modules/navigation.js';
 import { WeatherManager } from './modules/weather.js';
 import { AdminManager } from './modules/admin.js';
+import { escapeHtml } from './modules/utils.js';
 
 // Global application state
 export const AppState = {
@@ -256,11 +257,11 @@ class EasyHTUI {
             img.src = app.icon;
             img.alt = app.name;
             img.onerror = () => {
-                iconDiv.innerHTML = app.name;
+                iconDiv.textContent = app.name;
             };
             iconDiv.appendChild(img);
         } else {
-            iconDiv.innerHTML = app.name;
+            iconDiv.textContent = app.name;
         }
         
         return iconDiv;
@@ -314,7 +315,11 @@ class EasyHTUI {
             switch (app.type) {
                 case 'website':
                     if (app.url) {
-                        window.location.href = app.url;
+                        if (window.electronAPI?.openAppUrl && /^https?:\/\//i.test(app.url)) {
+                            window.electronAPI.openAppUrl(app.url);
+                        } else {
+                            window.location.href = app.url;
+                        }
                     } else {
                         throw new Error('No URL specified for website');
                     }
@@ -475,7 +480,7 @@ class EasyHTUI {
         modal.innerHTML = `
             <div class="modal-content">
                 <h3>Success</h3>
-                <p>${message}</p>
+                <p>${escapeHtml(message)}</p>
                 <button onclick="this.closest('.modal').remove()">OK</button>
             </div>
         `;

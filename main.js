@@ -1,5 +1,5 @@
 const {
-    app, BrowserWindow, ipcMain, shell,
+    app, BrowserWindow, WebContentsView, ipcMain, shell,
     Tray, Menu, globalShortcut, nativeImage, screen, dialog,
 } = require('electron');
 const path = require('path');
@@ -7,19 +7,48 @@ const net  = require('net');
 const fs   = require('fs');
 
 const DEFAULT_HOTKEY = 'Alt+`';
+const TOOLBAR_HEIGHT = 40;
 
 let mainWindow;
 let tray;
+let appView = null;
+let barView = null;
+let dashboardPort = null;
+let activeHotkey = DEFAULT_HOTKEY;
+
+// ── Security helpers ──────────────────────────────────────────────────────────
+
+function isDashboardUrl(url) {
+    if (!dashboardPort || !url) return false;
+    return (
+        url.startsWith(`http://127.0.0.1:${dashboardPort}`) ||
+        url.startsWith(`http://localhost:${dashboardPort}`)
+    );
+}
+
+function isTrustedSender(event) {
+    const senderUrl = event?.senderFrame?.url || event?.sender?.getURL?.() || '';
+    return isDashboardUrl(senderUrl);
+}
+
+function isHttpUrl(url) {
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
 
 // ── Port utilities ────────────────────────────────────────────────────────────
 
 function findFreePort(preferred = 3000) {
     return new Promise((resolve) => {
         const s = net.createServer();
-        s.listen(preferred, () => { s.close(() => resolve(preferred)); });
+        s.listen(preferred, '127.0.0.1', () => { s.close(() => resolve(preferred)); });
         s.on('error', () => {
             const s2 = net.createServer();
-            s2.listen(0, () => { const p = s2.address().port; s2.close(() => resolve(p)); });
+            s2.listen(0, '127.0.0.1', () => { const p = s2.address().port; s2.close(() => resolve(p)); });
         });
     });
 }
@@ -38,26 +67,178 @@ function waitForPort(port, retries = 30) {
     });
 }
 
+// ── Sandboxed web app overlay (no preload exposed to remote sites) ────────────
+
+function buildToolbarHtml() {
+    return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    height: ${TOOLBAR_HEIGHT}px;
+    background: #0f131d;
+    border-bottom: 1px solid rgba(122, 146, 199, 0.25);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    font-family: "Segoe UI", sans-serif;
+    user-select: none;
+    overflow: hidden;
+  }
+  a {
+    color: rgba(255, 255, 255, 0.9);
+    text-decoration: none;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 6px;
+    padding: 4px 12px;
+    font-size: 13px;
+    line-height: 1.4;
+    transition: background 0.15s ease;
+  }
+  a:hover { background: rgba(122, 146, 199, 0.35); }
+  a.home {
+    background: rgba(46, 81, 185, 0.45);
+    border-color: rgba(122, 146, 199, 0.45);
+  }
+  .spacer { flex: 1; }
+  .hint {
+    color: rgba(255, 255, 255, 0.45);
+    font-size: 11px;
+  }
+</style>
+</head>
+<body>
+  <a class="home" href="htui://home">&#8962; Home</a>
+  <a href="htui://back">&#8592; Back</a>
+  <a href="htui://reload">&#8635; Reload</a>
+  <span class="spacer"></span>
+  <span class="hint">Esc / Browser Home to return</span>
+</body>
+</html>`;
+}
+
+function layoutOverlayViews() {
+    if (!mainWindow || !appView || !barView) return;
+    const { width, height } = mainWindow.getContentBounds();
+    barView.setBounds({ x: 0, y: 0, width, height: TOOLBAR_HEIGHT });
+    appView.setBounds({ x: 0, y: TOOLBAR_HEIGHT, width, height: Math.max(0, height - TOOLBAR_HEIGHT) });
+}
+
+function closeWebAppView() {
+    if (!mainWindow) return;
+    if (barView) {
+        try { mainWindow.contentView.removeChildView(barView); } catch {}
+        try { barView.webContents.close(); } catch {}
+        barView = null;
+    }
+    if (appView) {
+        try { mainWindow.contentView.removeChildView(appView); } catch {}
+        try { appView.webContents.close(); } catch {}
+        appView = null;
+    }
+    mainWindow.webContents.focus();
+}
+
+function openWebAppView(url) {
+    if (!mainWindow || !isHttpUrl(url)) return;
+
+    if (appView) {
+        appView.webContents.loadURL(url);
+        return;
+    }
+
+    barView = new WebContentsView({
+        webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+        },
+    });
+    barView.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(buildToolbarHtml())}`);
+    barView.webContents.on('will-navigate', (event, navUrl) => {
+        event.preventDefault();
+        if (navUrl.startsWith('htui://home')) {
+            closeWebAppView();
+        } else if (navUrl.startsWith('htui://back')) {
+            if (appView && appView.webContents.navigationHistory?.canGoBack?.()) {
+                appView.webContents.navigationHistory.goBack();
+            } else {
+                closeWebAppView();
+            }
+        } else if (navUrl.startsWith('htui://reload')) {
+            if (appView) appView.webContents.reload();
+        }
+    });
+
+    appView = new WebContentsView({
+        webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            // Intentionally NO preload script for untrusted external websites
+        },
+    });
+
+    appView.webContents.setWindowOpenHandler(({ url: popupUrl }) => {
+        if (isHttpUrl(popupUrl)) {
+            appView.webContents.loadURL(popupUrl);
+        } else {
+            shell.openExternal(popupUrl);
+        }
+        return { action: 'deny' };
+    });
+
+    appView.webContents.on('will-navigate', (event, navUrl) => {
+        if (!isHttpUrl(navUrl)) {
+            event.preventDefault();
+            shell.openExternal(navUrl);
+        }
+    });
+
+    appView.webContents.on('before-input-event', (event, input) => {
+        if (input.key === 'F12' && input.type === 'keyDown') {
+            appView.webContents.openDevTools();
+            return;
+        }
+        if (input.type === 'keyDown' && (input.key === 'Escape' || input.key === 'BrowserHome')) {
+            event.preventDefault();
+            closeWebAppView();
+        } else if (input.type === 'keyDown' && input.key === 'BrowserBack') {
+            event.preventDefault();
+            if (appView.webContents.navigationHistory?.canGoBack?.()) {
+                appView.webContents.navigationHistory.goBack();
+            } else {
+                closeWebAppView();
+            }
+        }
+    });
+
+    mainWindow.contentView.addChildView(barView);
+    mainWindow.contentView.addChildView(appView);
+    layoutOverlayViews();
+    appView.webContents.loadURL(url);
+    appView.webContents.focus();
+}
+
 // ── Window toggle ─────────────────────────────────────────────────────────────
 
 function toggleWindow() {
     if (!mainWindow) return;
     if (mainWindow.isVisible() && mainWindow.isFocused()) {
-        const currentUrl = mainWindow.webContents.getURL();
-        const port = process.env.PORT;
-        
-        // If we are currently in an app (not on the dashboard), go to dashboard instead of hiding
-        if (port && !currentUrl.startsWith(`http://localhost:${port}`)) {
-            mainWindow.loadURL(`http://localhost:${port}`);
+        // If currently viewing an external web app, return to dashboard instead of hiding
+        if (appView) {
+            closeWebAppView();
         } else {
-            // We are on the dashboard, so hide the app
             mainWindow.hide();
         }
     } else {
+        if (mainWindow.isMinimized()) mainWindow.restore();
         mainWindow.show();
         mainWindow.focus();
-        if (!mainWindow.isMaximized()) mainWindow.maximize();
-        mainWindow.setFullScreen(true);
     }
 }
 
@@ -87,19 +268,21 @@ if (!gotTheLock) {
             if (!fs.existsSync(configPath)) {
                 fs.mkdirSync(path.join(userData, 'config', 'backups'), { recursive: true });
                 fs.mkdirSync(path.join(userData, 'logs'),              { recursive: true });
-                fs.mkdirSync(path.join(userData, 'launchers'),         { recursive: true });
-                // default_config.json lives in asarUnpack — Electron resolves the real path
+                fs.mkdirSync(path.join(userData, 'user_assets'),       { recursive: true });
                 const defaultCfg = path.join(__dirname, 'default_config.json');
                 fs.copyFileSync(defaultCfg, configPath);
             }
 
             // Tell server.js where to write its data
             process.env.APP_DATA_DIR = userData;
+            process.env.HOST = '127.0.0.1';
 
             // Start Express server
             const port = await findFreePort(3000);
-            process.env.PORT = port;
-            require('./server.js');
+            dashboardPort = port;
+            process.env.PORT = String(port);
+            const { serverPromise } = require('./server.js');
+            await serverPromise;
             await waitForPort(port);
 
             // Create window
@@ -107,54 +290,50 @@ if (!gotTheLock) {
             mainWindow = new BrowserWindow({
                 width,
                 height,
-                fullscreen: false,          // change to true (or kiosk: true) for dedicated TV use
-                backgroundColor: '#0d0d0d', // prevents white flash before page loads
+                fullscreen: false,
+                backgroundColor: '#0d0d0d',
                 autoHideMenuBar: true,
                 title: 'Easy HTUI',
                 webPreferences: {
                     preload: path.join(__dirname, 'preload.js'),
                     contextIsolation: true,
                     nodeIntegration: false,
+                    sandbox: true,
                 },
             });
 
-            mainWindow.loadURL(`http://localhost:${port}`);
+            mainWindow.on('resize', layoutOverlayViews);
+            mainWindow.loadURL(`http://127.0.0.1:${port}`);
             mainWindow.maximize();
 
-            // Route steam/epic URLs to the system, but allow web apps to load in the launcher
+            // Route steam/epic URLs to the system, and web apps to the sandboxed WebContentsView
             mainWindow.webContents.on('will-navigate', (event, url) => {
-                if (!url.startsWith(`http://localhost:${port}`)) {
-                    if (url.startsWith('http://') || url.startsWith('https://')) {
-                        // Allow web navigation to happen within the Electron app
-                        return;
-                    }
-                    event.preventDefault();
+                if (isDashboardUrl(url)) return;
+                event.preventDefault();
+                if (isHttpUrl(url)) {
+                    openWebAppView(url);
+                } else {
                     shell.openExternal(url);
                 }
             });
+
             mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-                if (url.startsWith('http://') || url.startsWith('https://')) {
-                    // If a link tries to open in a new window (target="_blank"), 
-                    // force it to open in the current window instead.
-                    mainWindow.loadURL(url);
-                    return { action: 'deny' };
+                if (isHttpUrl(url)) {
+                    openWebAppView(url);
+                } else {
+                    shell.openExternal(url);
                 }
-                shell.openExternal(url);
                 return { action: 'deny' };
             });
 
-            // Input interception (F12 for DevTools, Escape/Back to return to dashboard)
+            // Input interception (F12 for DevTools, BrowserHome to return to dashboard)
             mainWindow.webContents.on('before-input-event', (event, input) => {
-                if (input.key === 'F12') {
+                if (input.key === 'F12' && input.type === 'keyDown') {
                     mainWindow.webContents.openDevTools();
                 }
-                
-                if (input.type === 'keyDown' && (input.key === 'Escape' || input.key === 'BrowserBack' || input.key === 'BrowserHome')) {
-                    const currentUrl = mainWindow.webContents.getURL();
-                    if (!currentUrl.startsWith(`http://localhost:${port}`) || input.key === 'BrowserHome') {
-                        event.preventDefault();
-                        mainWindow.loadURL(`http://localhost:${port}`);
-                    }
+                if (input.type === 'keyDown' && input.key === 'BrowserHome' && appView) {
+                    event.preventDefault();
+                    closeWebAppView();
                 }
             });
 
@@ -168,7 +347,9 @@ if (!gotTheLock) {
 
             // ── System tray ───────────────────────────────────────────────────
 
-            const iconDir = __dirname.includes('app.asar') ? __dirname.replace('app.asar', 'app.asar.unpacked') : __dirname;
+            const iconDir = __dirname.includes('app.asar')
+                ? __dirname.replace('app.asar', 'app.asar.unpacked')
+                : __dirname;
             const iconPath = path.join(iconDir, 'assets', 'icons', 'icon.ico');
             const trayIcon = fs.existsSync(iconPath)
                 ? nativeImage.createFromPath(iconPath)
@@ -178,7 +359,7 @@ if (!gotTheLock) {
             tray.setToolTip('Easy HTUI');
             tray.on('click', toggleWindow);
             tray.setContextMenu(Menu.buildFromTemplate([
-                { label: 'Show / Hide',        click: toggleWindow },
+                { label: 'Show / Hide', click: toggleWindow },
                 {
                     label: 'Start with Windows',
                     type: 'checkbox',
@@ -191,25 +372,24 @@ if (!gotTheLock) {
 
             // ── Global hotkey ─────────────────────────────────────────────────
 
-            // Read hotkey from config
             let userHotkey = DEFAULT_HOTKEY;
             try {
                 const configData = JSON.parse(fs.readFileSync(configPath, 'utf8'));
                 if (configData.hotkey) {
                     userHotkey = configData.hotkey;
                 }
-            } catch (e) {
+            } catch {
                 // ignore
             }
 
-            const success = globalShortcut.register(userHotkey, toggleWindow);
-            if (!success) {
-                console.log('Failed to register hotkey', userHotkey, ', falling back to default');
-                globalShortcut.register(DEFAULT_HOTKEY, toggleWindow);
+            if (globalShortcut.register(userHotkey, toggleWindow)) {
+                activeHotkey = userHotkey;
+            } else if (globalShortcut.register(DEFAULT_HOTKEY, toggleWindow)) {
+                activeHotkey = DEFAULT_HOTKEY;
+                console.log('Failed to register hotkey', userHotkey, ', fell back to default');
             }
 
         } catch (err) {
-            // Show a visible error dialog instead of crashing silently
             dialog.showErrorBox('Easy HTUI — startup error', err.stack || err.message);
             app.quit();
         }
@@ -224,29 +404,61 @@ if (!gotTheLock) {
     });
 }
 
-// ── IPC handlers ──────────────────────────────────────────────────────────────
+// ── IPC handlers (restricted to dashboard origin) ─────────────────────────────
 
-ipcMain.handle('toggle-fullscreen', () => {
-    if (!mainWindow) return false;
+ipcMain.handle('toggle-fullscreen', (event) => {
+    if (!isTrustedSender(event) || !mainWindow) return false;
     mainWindow.setFullScreen(!mainWindow.isFullScreen());
+    layoutOverlayViews();
     return mainWindow.isFullScreen();
 });
 
-ipcMain.handle('quit-app', () => {
+ipcMain.handle('quit-app', (event) => {
+    if (!isTrustedSender(event)) return;
     app.isQuitting = true;
     app.quit();
 });
 
-ipcMain.handle('set-hotkey', (_e, accelerator) => {
-    globalShortcut.unregisterAll();
-    if (!accelerator) {
-        globalShortcut.register(DEFAULT_HOTKEY, toggleWindow);
-        return { ok: false };
+ipcMain.handle('set-hotkey', (event, accelerator) => {
+    if (!isTrustedSender(event)) return { ok: false, error: 'Unauthorized sender' };
+    if (!accelerator || typeof accelerator !== 'string') {
+        return { ok: false, error: 'Invalid hotkey' };
     }
-    const success = globalShortcut.register(accelerator, toggleWindow);
-    if (!success) {
-        globalShortcut.register(DEFAULT_HOTKEY, toggleWindow);
-        return { ok: false };
+
+    const previous = activeHotkey;
+    if (previous === accelerator) {
+        return { ok: true };
     }
+
+    // Try registering the new hotkey first while keeping the old one intact if it fails
+    let registered = false;
+    try {
+        registered = globalShortcut.register(accelerator, toggleWindow);
+    } catch {
+        registered = false;
+    }
+
+    if (!registered) {
+        return { ok: false, error: 'Could not register hotkey' };
+    }
+
+    if (previous && globalShortcut.isRegistered(previous)) {
+        globalShortcut.unregister(previous);
+    }
+    activeHotkey = accelerator;
     return { ok: true };
+});
+
+ipcMain.handle('open-external', (event, url) => {
+    if (!isTrustedSender(event)) return false;
+    if (!isHttpUrl(url)) return false;
+    shell.openExternal(url);
+    return true;
+});
+
+ipcMain.handle('open-app-url', (event, url) => {
+    if (!isTrustedSender(event)) return false;
+    if (!isHttpUrl(url)) return false;
+    openWebAppView(url);
+    return true;
 });

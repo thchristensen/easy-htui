@@ -258,6 +258,18 @@ main {
   }
 }
 
+/* Landscape style - wide cinematic cards */
+.category[data-style="landscape"] {
+  .apps-grid {
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    gap: 24px;
+  }
+  .app-card {
+    aspect-ratio: 16/9;
+    padding: 16px;
+  }
+}
+
 .category[data-style="portrait"] .app-card:hover,
 .category[data-style="portrait"] .app-card:focus {
   transform: translateY(-5px) scale(1.02);
@@ -430,10 +442,12 @@ main {
   padding: 4px 8px;
   border-radius: 4px;
   opacity: 0;
-  transition: opacity 0.3s ease;
+  transition: opacity 0.25s ease;
   white-space: nowrap;
   pointer-events: none;
-  display: none;
+  max-width: 90%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Focus effects for keyboard navigation */
@@ -636,11 +650,11 @@ body.navigation-mode::after {
 @keyframes fadeInUp {
   from {
     opacity: 0;
-    transform: translateX(-50%) translateY(20px);
+    transform: translateY(12px);
   }
   to {
     opacity: 1;
-    transform: translateX(-50%) translateY(0);
+    transform: translateY(0);
   }
 }
 
@@ -1075,6 +1089,43 @@ body.navigation-mode::after {
 
 .form-buttons button[type="button"]:hover {
   background: rgba(255, 255, 255, 0.3);
+}
+
+.input-with-action {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 5px;
+}
+
+.input-with-action input {
+  margin-top: 0;
+  flex: 1;
+}
+
+.secondary-btn {
+  background: rgba(122, 146, 199, 0.25) !important;
+  border: 1px solid rgba(122, 146, 199, 0.4) !important;
+  color: white !important;
+  padding: 8px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+.secondary-btn:hover {
+  background: rgba(122, 146, 199, 0.45) !important;
+}
+
+.danger-btn {
+  background: rgba(211, 47, 47, 0.85) !important;
+  color: white !important;
+}
+
+.danger-btn:hover {
+  background: rgba(211, 47, 47, 1) !important;
 }
 
 /* Admin Mode Indicator */

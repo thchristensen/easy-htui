@@ -12,7 +12,7 @@
         "name": "Netflix",
         "type": "website",
         "url": "https://www.netflix.com",
-        "icon": "",
+        "icon": "/assets/icons/Netflix-Logo.png",
         "color1": "#101010",
         "color2": "#0a0a0a"
       },
@@ -21,7 +21,7 @@
         "name": "YouTube",
         "type": "website",
         "url": "https://www.youtube.com",
-        "icon": "",
+        "icon": "/assets/icons/youtube-logo.png",
         "color1": "#ffffff",
         "color2": "#ececec"
       },
@@ -30,7 +30,7 @@
         "name": "Disney+",
         "type": "website",
         "url": "https://www.disneyplus.com",
-        "icon": "",
+        "icon": "/assets/icons/Disney_Plus_logo.png",
         "color1": "#021e29",
         "color2": "#1b6d82"
       },
@@ -39,7 +39,7 @@
         "name": "BBC iPlayer",
         "type": "website",
         "url": "https://www.bbc.co.uk/iplayer",
-        "icon": "",
+        "icon": "/assets/icons/bbc_iplayer_logo.png",
         "color1": "#1d0836",
         "color2": "#3e0032"
       },
@@ -48,7 +48,7 @@
         "name": "Plex",
         "type": "website",
         "url": "https://app.plex.tv/desktop",
-        "icon": "",
+        "icon": "/assets/icons/plex_logo.png",
         "color1": "#292a2e",
         "color2": "#010101"
       },
@@ -84,7 +84,7 @@
             "name": "Apple TV+",
             "type": "website",
             "url": "https://tv.apple.com",
-            "icon": "",
+            "icon": "/assets/icons/appletv-logo.png",
             "color1": "#000000",
             "color2": "#333333"
         },
@@ -103,7 +103,7 @@
       {
         "name": "Steam Big Picture",
         "type": "website",
-        "icon": "",
+        "icon": "/assets/icons/steam_logo.png",
         "color1": "#1b2838",
         "color2": "#184352",
         "category": "Game Services",
@@ -113,7 +113,7 @@
       {
         "name": "Xbox Game Pass",
         "type": "website",
-        "icon": "",
+        "icon": "/assets/icons/gamepass_logo.png",
         "color1": "#107c0f",
         "color2": "#054b15",
         "category": "Game Services",

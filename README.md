@@ -2,130 +2,102 @@
 
 # Easy HTUI
 
-A customizable browser based entertainment hub for managing your apps, games, and services. Perfect for TV setups, kiosks, or any environment where you want a controller-friendly interface to launch your entertainment.
+A customizable entertainment hub for managing your apps, games, and streaming services. Designed for TV setups, HTPCs, and kiosks with full keyboard and controller navigation.
 
 ## Features
 
+- **Electron Desktop App & Browser Mode** with system tray, global hotkey (`Alt+\`` by default), and sandboxed web app overlay with Home / Back / Reload controls
 - **Keyboard & Controller Navigation** with full Xbox/PlayStation controller support
-- **Admin Mode** for adding, editing, and deleting apps without touching code
-- **Categories** for organizing your content (Streaming, Games, Applications, etc.)
-- **Search Functionality** to quickly find what you're looking for
-- **Export/Import** configuration for backup and sharing
-- **Single Point of Entry** - starts server and launches browser automatically
-- **Kiosk Mode** support for dedicated entertainment setups
+- **Admin Mode** (`Ctrl+A`) for adding, editing, reordering, and deleting apps and categories without touching code
+- **Custom Icons & Steam Metadata** — fetch Steam game artwork automatically or upload local icons (PNG, JPG, GIF, WEBP, ICO)
+- **Category Styles** (`default`, `compact`, `portrait`, `landscape`, `list`, `large`, `minimal`)
+- **Recently Used** row tracked automatically in `localStorage`
+- **Weather Widget** powered by OpenWeather with configurable update interval and connection testing
+- **Atomic Config Backups** with timestamped rotation and export/import
 
 ## Quick Start
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) (version 14 or higher)
-- A modern web browser (Chrome recommended for best compatibility)
+- [Node.js](https://nodejs.org/) 18 or higher (20 recommended)
 
-### Installation & Setup
+### Run as Desktop App (Electron)
 
-1. **Download or clone** this project to your desired location
-2. **Double-click `launcher.bat`** to initialise Easy HTUI and install dependencies
-3. After initialisation, **Double-click `launcher.bat`** again to launch Easy HTUI
+```bash
+npm install
+npm run electron
+```
 
-The launcher will:
-- Install dependencies automatically (first run only)
-- Start the Node.js server
-- Open your browser in kiosk mode
-- Handle cleanup when you exit
+### Run as Local Web Server
 
-### First Time Setup
+```bash
+npm install
+npm start
+```
 
-1. After the app loads, press **Ctrl+A** to enter Admin Mode
-2. Click "Add New App" to start adding your applications
-3. Create categories as needed using "Add New Category"
-4. Customize the interface to your liking
+Or double-click `launcher.bat` on Windows to start the server and open `http://127.0.0.1:3000`.
+
+### Build Windows Installer & Portable Executable
+
+```bash
+npm run build
+```
 
 ## Usage
 
 ### Navigation Controls
 
 - **Arrow Keys**: Navigate between apps
-- **Enter/Space**: Launch selected app (or edit in admin mode)
+- **Enter / Space**: Launch selected app (or edit in admin mode)
 - **Type**: Start searching immediately
-- **/ or F**: Focus search box
-- **Escape**: Exit navigation mode or close modals
-- **Ctrl+A**: Toggle admin mode
+- **`/` or `F`**: Focus search box
+- **Escape / Browser Home**: Exit navigation mode, close modals, or return to the dashboard from a web app
+- **Ctrl+A**: Toggle admin mode (disabled while typing in form inputs)
+- **F11**: Toggle fullscreen (Electron)
+- **Alt+`** (configurable in App Settings): Global show/hide hotkey (Electron)
 
 ### Controller Support
 
-- **D-Pad/Left Stick**: Navigate
-- **A Button**: Launch/Select
-- **B Button**: Back/Cancel
+- **D-Pad / Left Stick**: Navigate
+- **A Button**: Launch / Select
+- **B Button**: Back / Cancel
 
-### Admin Mode
+### App Types
 
-Press **Ctrl+A** to toggle admin mode, which allows you to:
+- **Website**: Any `http://` or `https://` URL (opens inside a sandboxed overlay in Electron)
+- **Steam Game**: `steam://rungameid/APPID` (with built-in Steam Store metadata fetcher)
+- **Epic Games**: `com.epicgames.launcher://...`
+- **Executable**: Full local path to an executable (launched directly without shell `.bat` interpolation)
 
-- **Add new apps** with custom icons, categories, and launch methods
-- **Edit existing apps** by clicking on them in admin mode
-- **Delete apps** using the × button that appears on cards
-- **Manage categories** - add new ones or delete existing ones
-- **Export your configuration** for backup
-- **Import configurations** from other setups
+## Configuration & Data Locations
 
-### Adding Applications
-
-When adding apps, you can specify:
-
-- **Website**: Any URL or URI (Netflix, YouTube, etc.)
-- **Steam Game**: Use `steam://rungameid/APPID` format
-- **Epic Games**: Use `com.epicgames.launcher://` format
-- **Executable**: Full local path to .exe files
-
-Executables work slightly differently than other shortcuts as by default they can't be opened via the browser for security reasons. To get around this once you add an executable app, the server will automatically create a corresponding .bat file in the **launchers** folder to act as a shortcut. Then when opening the app via Easy HTUI, the .bat file will act as shortcut to open up the application.
-
-### App Types and Examples
-
-```json
-{
-  "name": "Netflix",
-  "type": "website",
-  "url": "https://www.netflix.com",
-  "icon": "path/to/icon.png"
-}
-
-{
-  "name": "Steam Game",
-  "type": "steam", 
-  "path": "steam://rungameid/1091500",
-  "icon": "path/to/icon.png"
-}
-
-{
-  "name": "Epic Game",
-  "type": "epic",
-  "path": "com.epicgames.launcher://apps/Fortnite",
-  "icon": "path/to/icon.png"
-}
-```
-
-## Configuration
-
-The system stores all configuration in `config.json`. You can:
-
-- **Backup**: Use the Export button in admin mode
-- **Restore**: Use the Import button to load a saved configuration
-- **Manual editing**: Edit `config.json` directly (server restart required)
+- **Electron mode**: Stored in `%APPDATA%\Easy HTUI\` (`config/config.json`, `config/backups/`, `user_assets/`, `logs/`)
+- **Standalone server mode**: Stored in the project directory (`config/config.json`, `config/backups/`, `user_assets/`, `logs/`)
 
 ## File Structure
 
-```
+```text
 easy-htui/
-├── server.js              # Node.js server with API
-├── package.json           # Dependencies
-├── launcher.bat           # Single-click launcher
-├── index.html             # Main interface
-├── script.js              # Frontend logic with CRUD
-├── style.css              # Styling and themes
-├── config.json            # App configuration
-└── images/               # Icon assets
+├── main.js                 # Electron main process, tray, hotkey, sandboxed WebContentsView
+├── preload.js              # Minimal IPC bridge (dashboard origin only)
+├── server.js               # Local Express API (bound to 127.0.0.1)
+├── index.html              # Main interface shell
+├── default_config.json     # Initial configuration template
+├── js/
+│   ├── app.js              # App controller & card rendering
+│   └── modules/
+│       ├── admin.js        # Admin mode, CRUD forms, icon uploads, confirm modal
+│       ├── navigation.js   # Keyboard & gamepad navigation
+│       ├── weather.js      # OpenWeather widget & settings
+│       └── utils.js        # Shared helpers (HTML escaping, modal state)
+├── assets/
+│   ├── css/style.css       # Styles and category presets
+│   ├── icons/              # Bundled app & tray icons
+│   └── images/             # Background textures
+├── launcher.bat            # Standalone Windows launcher
+└── stop.bat                # Stops standalone server window
 ```
 
----
+## License
 
-Enjoy your new entertainment hub! 🎮🎬📺
+MIT

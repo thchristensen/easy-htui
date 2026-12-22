@@ -53,6 +53,8 @@ coverage/
 .env.test.local
 .env.production.local
 
-# Build artifacts (if added later)
+# Build artifacts (keep app icons for CI builds)
 dist/
-build/
+build/*
+!build/icons/
+!build/icons/**

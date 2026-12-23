@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Easy HTUI Controller Home",
+  "version": "1.0.0",
+  "description": "Hold View + Menu on a controller to return to the Easy HTUI dashboard.",
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

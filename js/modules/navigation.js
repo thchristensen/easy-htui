@@ -2,6 +2,10 @@
 import { AppState } from '../app.js';
 import { isModalOpen } from './utils.js';
 
+// Holding a direction on the controller repeats after a short delay (ms)
+const GAMEPAD_REPEAT_DELAY = 400;
+const GAMEPAD_REPEAT_INTERVAL = 120;
+
 export class NavigationManager {
     constructor(app) {
         this.app = app;
@@ -9,7 +13,8 @@ export class NavigationManager {
         this.currentFocusIndex = 0;
         this.currentScrollAnimation = null;
         this.gamepadIndex = -1;
-        this.lastButtonStates = {};
+        this.nextFireTimes = {}; // held gamepad buttons -> when they may repeat
+        this.gamepadReady = false;
         this.navigationDelay = 75; // ms
         this.lastNavigationTime = 0;
     }
@@ -544,15 +549,55 @@ isInGlobalTopRow(element) {
         pollGamepad();
     }
 
+    // True when a button should act: on the first press, then repeatedly while
+    // held if repeat is on
+    shouldFire(name, isDown, repeat = false) {
+        const now = Date.now();
+        if (!isDown) {
+            delete this.nextFireTimes[name];
+            return false;
+        }
+        const nextFireTime = this.nextFireTimes[name];
+        if (nextFireTime === undefined) {
+            this.nextFireTimes[name] = now + GAMEPAD_REPEAT_DELAY;
+            return true;
+        }
+        if (repeat && now >= nextFireTime) {
+            this.nextFireTimes[name] = now + GAMEPAD_REPEAT_INTERVAL;
+            return true;
+        }
+        return false;
+    }
+
     // Handle gamepad input
     handleGamepadInput(gamepad) {
         const threshold = 0.5;
-        const left = gamepad.axes[0] < -threshold || gamepad.buttons[14]?.pressed;
-        const right = gamepad.axes[0] > threshold || gamepad.buttons[15]?.pressed;
-        const up = gamepad.axes[1] < -threshold || gamepad.buttons[12]?.pressed;
-        const down = gamepad.axes[1] > threshold || gamepad.buttons[13]?.pressed;
-        const aPressed = Boolean(gamepad.buttons[0]?.pressed);
-        const bPressed = Boolean(gamepad.buttons[1]?.pressed);
+        const isPressed = (index) => Boolean(gamepad.buttons[index]?.pressed);
+        const direction = {
+            left: gamepad.axes[0] < -threshold || isPressed(14),
+            right: gamepad.axes[0] > threshold || isPressed(15),
+            up: gamepad.axes[1] < -threshold || isPressed(12),
+            down: gamepad.axes[1] > threshold || isPressed(13)
+        };
+
+        // Evaluate every button each frame so none is left stuck as "held"
+        const fired = {
+            left: this.shouldFire('left', direction.left, true),
+            right: this.shouldFire('right', direction.right, true),
+            up: this.shouldFire('up', direction.up, true),
+            down: this.shouldFire('down', direction.down, true),
+            a: this.shouldFire('a', isPressed(0)),
+            b: this.shouldFire('b', isPressed(1)),
+            x: this.shouldFire('x', isPressed(2)),
+            menu: this.shouldFire('menu', isPressed(9))
+        };
+
+        // Ignore buttons already held when the page opened, such as the
+        // View + Menu hold that returns here from a website
+        if (!this.gamepadReady) {
+            this.gamepadReady = true;
+            if (isPressed(8) || isPressed(9)) return;
+        }
 
         // If a modal is open, route D-pad / A / B to the modal
         if (isModalOpen()) {
@@ -560,52 +605,19 @@ isInGlobalTopRow(element) {
                 document.getElementById('confirm-modal') ||
                 document.getElementById('form-modal') ||
                 document.getElementById('error-modal');
-            const modalControls = activeModal
-                ? Array.from(activeModal.querySelectorAll('button:not(:disabled), input:not([type="hidden"]):not(:disabled), select:not(:disabled), a[href]'))
-                    .filter(el => el.offsetParent !== null)
-                : [];
+            const controls = this.getControls(activeModal);
 
-            const moveModalFocus = (delta) => {
-                if (modalControls.length === 0) return;
-                const currentIdx = modalControls.indexOf(document.activeElement);
-                const nextIdx = currentIdx === -1
-                    ? (delta > 0 ? 0 : modalControls.length - 1)
-                    : (currentIdx + delta + modalControls.length) % modalControls.length;
-                modalControls[nextIdx].focus();
-            };
-
-            if ((down || right) && !this.lastButtonStates.modalNext) {
-                moveModalFocus(1);
-                this.lastButtonStates.modalNext = true;
-            } else if (!(down || right)) {
-                this.lastButtonStates.modalNext = false;
-            }
-
-            if ((up || left) && !this.lastButtonStates.modalPrev) {
-                moveModalFocus(-1);
-                this.lastButtonStates.modalPrev = true;
-            } else if (!(up || left)) {
-                this.lastButtonStates.modalPrev = false;
-            }
-
-            if (aPressed && !this.lastButtonStates.a) {
+            if (fired.down || fired.right) this.moveControlFocus(controls, 1);
+            if (fired.up || fired.left) this.moveControlFocus(controls, -1);
+            if (fired.a) {
                 const active = document.activeElement;
                 if (active && activeModal?.contains(active)) {
                     active.click();
-                } else if (modalControls.length > 0) {
-                    modalControls[0].click();
+                } else {
+                    controls[0]?.click();
                 }
-                this.lastButtonStates.a = true;
-            } else if (!aPressed) {
-                this.lastButtonStates.a = false;
             }
-
-            if (bPressed && !this.lastButtonStates.b) {
-                this.app.admin.closeModal();
-                this.lastButtonStates.b = true;
-            } else if (!bPressed) {
-                this.lastButtonStates.b = false;
-            }
+            if (fired.b) this.app.admin.closeModal();
             return;
         }
 
@@ -614,67 +626,71 @@ isInGlobalTopRow(element) {
         if (Math.abs(rightStickY) > 0.25) {
             window.scrollBy(0, rightStickY * 18);
         }
-        
-        // D-pad and left stick
-        if (left) { // Left
-            if (!this.lastButtonStates.left) {
+
+        // Menu toggles admin mode, X jumps to the admin panel
+        if (fired.menu && !isPressed(8)) {
+            this.app.admin.toggleAdminMode();
+            return;
+        }
+        const adminPanel = document.getElementById('admin-panel');
+        if (adminPanel?.contains(document.activeElement)) {
+            this.handleAdminPanelInput(adminPanel, fired);
+            return;
+        }
+        if (fired.x && adminPanel) {
+            this.exitNavigationMode();
+            this.getControls(adminPanel)[0]?.focus();
+            return;
+        }
+
+        for (const name of ['left', 'right', 'up', 'down']) {
+            if (fired[name]) {
                 this.enterNavigationMode();
-                this.navigateGrid('left');
-                this.lastButtonStates.left = true;
+                this.navigateGrid(name);
             }
-        } else {
-            this.lastButtonStates.left = false;
         }
-        
-        if (right) { // Right
-            if (!this.lastButtonStates.right) {
-                this.enterNavigationMode();
-                this.navigateGrid('right');
-                this.lastButtonStates.right = true;
-            }
-        } else {
-            this.lastButtonStates.right = false;
+
+        if (fired.a && AppState.isNavigationMode) {
+            this.focusableElements[this.currentFocusIndex]?.click();
         }
-        
-        if (up) { // Up
-            if (!this.lastButtonStates.up) {
-                this.enterNavigationMode();
-                this.navigateGrid('up');
-                this.lastButtonStates.up = true;
-            }
-        } else {
-            this.lastButtonStates.up = false;
+        if (fired.b) this.exitNavigationMode();
+    }
+
+    // Up/down moves through the panel, left/right adjusts a slider, B or X leaves
+    handleAdminPanelInput(adminPanel, fired) {
+        const active = document.activeElement;
+        const isSlider = active.type === 'range';
+
+        if (fired.b || fired.x) {
+            active.blur();
+            this.enterNavigationMode();
+        } else if (fired.down) {
+            this.moveControlFocus(this.getControls(adminPanel), 1);
+        } else if (fired.up) {
+            this.moveControlFocus(this.getControls(adminPanel), -1);
+        } else if (isSlider && (fired.left || fired.right)) {
+            if (fired.right) active.stepUp();
+            else active.stepDown();
+            active.dispatchEvent(new Event('input', { bubbles: true }));
+        } else if (fired.a && !isSlider) {
+            active.click();
         }
-        
-        if (down) { // Down
-            if (!this.lastButtonStates.down) {
-                this.enterNavigationMode();
-                this.navigateGrid('down');
-                this.lastButtonStates.down = true;
-            }
-        } else {
-            this.lastButtonStates.down = false;
-        }
-        
-        // A button (usually button 0) to activate
-        if (aPressed) {
-            if (!this.lastButtonStates.a && AppState.isNavigationMode && this.focusableElements[this.currentFocusIndex]) {
-                this.focusableElements[this.currentFocusIndex].click();
-                this.lastButtonStates.a = true;
-            }
-        } else {
-            this.lastButtonStates.a = false;
-        }
-        
-        // B button (usually button 1) to go back/escape
-        if (bPressed) {
-            if (!this.lastButtonStates.b) {
-                this.exitNavigationMode();
-                this.lastButtonStates.b = true;
-            }
-        } else {
-            this.lastButtonStates.b = false;
-        }
+    }
+
+    // Visible, usable controls inside a modal or panel
+    getControls(container) {
+        if (!container) return [];
+        return Array.from(container.querySelectorAll('button:not(:disabled), input:not([type="hidden"]):not(:disabled), select:not(:disabled), a[href]'))
+            .filter(el => el.getClientRects().length > 0);
+    }
+
+    moveControlFocus(controls, delta) {
+        if (controls.length === 0) return;
+        const current = controls.indexOf(document.activeElement);
+        const next = current === -1
+            ? (delta > 0 ? 0 : controls.length - 1)
+            : (current + delta + controls.length) % controls.length;
+        controls[next].focus();
     }
 
     setupMouseMoveExit() {

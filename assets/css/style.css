@@ -793,6 +793,16 @@ body.navigation-mode::after {
   border-color: rgba(122, 146, 199, 0.5);
 }
 
+.admin-panel-hint {
+  font-size: 0.75rem;
+  opacity: 0.6;
+}
+
+.admin-panel :is(button, input):focus-visible {
+  outline: 3px solid rgba(122, 146, 199, 0.9);
+  outline-offset: 2px;
+}
+
 .card-size-control {
   display: flex;
   flex-direction: column;

@@ -5,6 +5,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "kiosk": "node kiosk.js",
+    "test": "node --test test/*.test.js",
     "dev": "nodemon server.js",
     "setup": "npm install && node -e \"require('fs').mkdirSync('config/backups', {recursive: true}); require('fs').mkdirSync('assets/icons', {recursive: true}); require('fs').mkdirSync('logs', {recursive: true});\"",
     "clean": "rimraf node_modules package-lock.json",

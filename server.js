@@ -36,6 +36,14 @@ const ALLOWED_ICON_EXTS = {
 };
 const MAX_ICON_BYTES = 5 * 1024 * 1024; // 5 MB
 
+// Only answer to local hostnames, so a website can't reach this server by
+// pointing its own domain at 127.0.0.1 (DNS rebinding)
+const ALLOWED_HOSTNAMES = new Set(['127.0.0.1', 'localhost', HOST]);
+app.use((req, res, next) => {
+    if (ALLOWED_HOSTNAMES.has(req.hostname)) return next();
+    res.status(403).json({ error: 'Forbidden' });
+});
+
 // Restrict CORS to local origins only
 app.use(cors({
     origin(origin, callback) {
@@ -54,10 +62,9 @@ app.use(cors({
 
 app.use(bodyParser.json({ limit: '8mb' }));
 
-// Serve static files from root directory for main app files
-app.use(express.static(staticDir, {
-    index: false
-}));
+// Serve only the dashboard's own scripts. Never serve the project root: it
+// contains the config (with API keys), logs and .git.
+app.use('/js', express.static(path.join(staticDir, 'js')));
 
 // Serve app built-in assets with proper caching
 app.use('/assets', express.static(ASSETS_DIR, {

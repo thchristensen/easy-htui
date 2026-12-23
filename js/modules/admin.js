@@ -44,6 +44,7 @@ export class AdminManager {
         panel.className = 'admin-panel';
         panel.innerHTML = `
             <h3>Admin Panel</h3>
+            <p class="admin-panel-hint">Controller: X to enter or leave this panel</p>
             <div class="card-size-control">
                 <label for="card-size-slider">Default card size <span id="card-size-value"></span></label>
                 <input type="range" id="card-size-slider" min="${MIN_CARDS_PER_ROW}" max="${MAX_CARDS_PER_ROW}" step="1">

@@ -47,6 +47,9 @@ const PAGES = {
         <script>let over; addEventListener('mousemove', event => { over = event.target.id });
         document.getElementById('shadow').attachShadow({mode:'open'}).innerHTML='<button id="inner" style="width:150px;height:60px">s</button>'</script>`,
     '/video': `<title>video</title>${PLAYER}`,
+    '/form': `<title>form</title><style>input,a{display:block;width:200px;height:40px;margin:10px}</style>
+        <a id="above" href="/one">1</a><input id="text"><input id="slider" type="range" min="0" max="10" value="5"><a id="below" href="/two">2</a>`,
+    '/big': '<title>big</title><style>body{margin:0}video{width:100vw;height:100vh;display:block}#bar{position:fixed;left:20px;bottom:20px;width:120px;height:40px}</style><video src="/a.wav"></video><button id="bar" onclick="document.title=\'pressed\'">b</button>',
     '/embed': '<title>embed</title><a href="/one" style="display:block;width:200px;height:40px">top</a><div style="overflow:hidden;transform:scale(1)"><iframe id="frame" style="width:420px;height:300px" allow="gamepad"></iframe></div><script>frame.src=`http://localhost:${location.port}/embedded`</script>',
     '/embedded': `<title>embedded</title>${PLAYER}<button id="in" style="width:120px;height:40px" onclick="document.title='clicked'">b</button>`
 };
@@ -97,6 +100,19 @@ async function press(names, ms = 80) {
     await sleep(ms);
     await setAll([]);
     await sleep(120);
+}
+
+const KEY_CODES = { Enter: 13, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, BrowserBack: 166, BrowserHome: 172, ContextMenu: 93 };
+async function key(...names) {
+    for (const name of names) {
+        for (const type of ['keyDown', 'keyUp']) {
+            await send('Input.dispatchKeyEvent', {
+                type, key: name, code: name, windowsVirtualKeyCode: KEY_CODES[name] || name.toUpperCase().charCodeAt(0),
+                ...(type === 'keyDown' && name === 'Enter' && { text: '\r' }), ...(type === 'keyDown' && name.length === 1 && { text: name })
+            }, page);
+        }
+        await sleep(150);
+    }
 }
 
 async function evaluate(expression) {
@@ -295,3 +311,76 @@ test('holding View + Menu returns to the dashboard on whatever port it uses', op
     await press(['VIEW', 'MENU'], 900);
     await until("location.pathname === '/' && document.readyState === 'complete'", 'goes home');
 });
+
+// ── Remote control ──────────────────────────────────────────────────────────
+
+// Back isn't here: Windows makes the browser go back by itself, which can't be simulated
+test('remote: arrows and OK follow links, Home opens the dashboard', options, async () => {
+    await setAll([]);
+    await open('/dashboard');
+    await open('/links');
+    await key('ArrowDown', 'ArrowRight');
+    assert.equal(await focused(), 'two');
+    await key('ArrowLeft', 'ArrowDown');
+    assert.equal(await focused(), 'three');
+    await key('Enter');
+    await until("location.pathname === '/three' && document.readyState === 'complete'", 'opens a new-window link here');
+    await key('BrowserHome');
+    await until("location.pathname === '/'", 'goes home');
+});
+
+test('remote: typing and sliders keep their keys', options, async () => {
+    await open('/form');
+    await key('ArrowDown', 'ArrowDown');
+    assert.equal(await focused(), 'text');
+    await key('a', 'c', 'ArrowLeft', 'b');
+    assert.equal(await evaluate("document.getElementById('text').value"), 'abc');
+    await key('ArrowDown');
+    assert.equal(await focused(), 'slider');
+    await key('ArrowRight');
+    assert.equal(await evaluate("document.getElementById('slider').value"), '6');
+    await key('ArrowDown');
+    assert.equal(await focused(), 'below');
+});
+
+test('remote: controls a full-size video', options, async () => {
+    await open('/big');
+    const video = "document.querySelector('video')";
+    await key('Enter');
+    await until(`!${video}.paused`, 'plays');
+    await key('ArrowRight');
+    await until(`${video}.currentTime > 9`, 'skips forward');
+    await key('ArrowLeft');
+    await until(`${video}.currentTime < 9`, 'skips back');
+    await key('ArrowDown', 'Enter'); // the player's own button
+    await until("document.title === 'pressed'", 'presses the button');
+    assert.equal(await evaluate(`${video}.paused`), false);
+    await evaluate("document.getElementById('bar').style.opacity = 0"); // the player hides its controls
+    await key('Enter');
+    await until(`${video}.paused`, 'pauses');
+});
+
+test('remote: enters, fills and leaves an embedded player', options, async () => {
+    await open('/embed');
+    await key('ArrowDown', 'ArrowDown');
+    const fills = "(() => { const r = document.getElementById('frame').getBoundingClientRect(); return r.width === innerWidth && r.height === innerHeight; })()";
+    await key('ContextMenu');
+    await until(fills, 'Menu fills the window');
+    await key('ContextMenu');
+    await until(`!${fills}`, 'and restores it');
+
+    await key('Enter');
+    await until("document.activeElement.id === 'frame'", 'enters the frame');
+    await sendToFrame('ArrowUp'); // selects the only button
+    await sendToFrame('ArrowUp');
+    await until("document.activeElement.id !== 'frame'", 'leaves the frame');
+    await key('ArrowUp');
+    assert.equal(await evaluate('document.activeElement.tagName'), 'A');
+    assert.equal(await evaluate('location.pathname'), '/embed');
+});
+
+// Simulated keys go to one page target, and the embedded site has its own
+async function sendToFrame(name) {
+    const { sessionId } = contexts.findLast(context => context.sessionId !== page);
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: KEY_CODES[name] }, sessionId);
+}

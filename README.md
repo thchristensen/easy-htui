@@ -9,7 +9,7 @@ A customizable entertainment hub for managing your apps, games, and streaming se
 ## Features
 
 - **Kiosk Launcher** (`launcher.bat`) that opens the dashboard borderless and fullscreen in Edge or Chrome
-- **Controller Support on Websites** (optional browser extension) for browsing, video controls, and getting back to the dashboard
+- **Controller and Remote Support on Websites** (optional browser extension) for browsing, video controls, and getting back to the dashboard
 - **Keyboard & Controller Navigation** with full Xbox/PlayStation controller support
 - **Admin Mode** (`Ctrl+A`) for adding, editing, reordering, and deleting apps and categories without touching code
 - **Custom Icons & Steam Metadata** — fetch Steam game artwork automatically or upload local icons (PNG, JPG, GIF, WEBP, ICO)
@@ -57,6 +57,16 @@ Keep the Easy HTUI folder where it is, because the browser loads the extension f
 | Y | Fill the screen with the video |
 | Hold View + Menu | Return to the dashboard (Share + Options on PlayStation) |
 
+With a remote control (or keyboard):
+
+| Button | On a website |
+| --- | --- |
+| Arrows | Jump between links and buttons. Left / right skip 10 seconds in a full-size video |
+| OK / Enter | Select. Play / pause in a full-size video |
+| Back | Go back a page |
+| Menu | Fill the screen with the video |
+| Home | Return to the dashboard |
+
 Good to know:
 
 - The browser will say the extension can read and change your data on all websites. It needs that to find links and videos. It doesn't collect or send anything, and the code is in `kiosk-extension/`.
@@ -100,6 +110,17 @@ Then open `http://127.0.0.1:3000`.
 - Hold a direction to keep moving
 - The dashboard ignores the controller while another program is in front
 
+### Remote Control
+
+Remotes that act as a keyboard work, such as most with a USB receiver, or an infrared remote with a Flirc receiver.
+
+- **Arrows / OK**: Navigate and launch
+- **Back**: Close a pop-up, clear the search, or leave admin mode
+- **Home**: Go to the first app
+- **Menu**: Power menu
+
+If a button doesn't work, `remote-test.ps1` shows what each button sends.
+
 ### App Types
 
 - **Website**: Any `http://` or `https://` URL
@@ -134,6 +155,7 @@ easy-htui/
 │   ├── css/style.css       # Styles and category presets
 │   ├── icons/              # Bundled app icons
 │   └── images/             # Background textures
+├── remote-test.ps1         # Shows what each button on a remote control sends
 ├── launcher.bat            # Windows kiosk launcher
 ├── install-controller-support.bat  # Opens the kiosk profile to install the extension
 └── stop.bat                # Stops the background server

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Easy HTUI Controller Support",
-  "version": "1.1.0",
-  "description": "Browse websites and control videos with a game controller, and return to the Easy HTUI dashboard.",
+  "version": "1.2.0",
+  "description": "Browse websites and control videos with a game controller or remote control, and return to the Easy HTUI dashboard.",
   "permissions": ["storage"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [

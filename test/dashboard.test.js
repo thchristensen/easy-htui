@@ -17,6 +17,7 @@ const browserPath = ['Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/App
 const options = { skip: !browserPath && 'needs Chrome or Edge' };
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
+const KEY_CODES = { Enter: 13, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
 const app = (id) => ({ id, name: id, type: 'website', url: 'https://example.com', color1: '#224466', color2: '#446688' });
 const CONFIG = { categories: { One: ['a', 'b', 'c', 'd', 'e'].map(app), Two: ['x', 'y'].map(app) }, categoryStyles: {}, defaultCardsPerRow: 3 };
 
@@ -54,7 +55,7 @@ async function press(...names) {
 }
 
 async function key(name) {
-    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: name, code: name, ...(name === 'Enter' && { text: '\r' }) }, page);
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: KEY_CODES[name], ...(name === 'Enter' && { text: '\r' }) }, page);
 }
 
 const order = () => evaluate(`Array.from(document.querySelectorAll('[data-category="One"] .app-card'), card => card.dataset.appId).join('')`);
@@ -193,4 +194,37 @@ test('power menu asks before doing anything drastic', options, async () => {
     await press('B', 'VIEW', 'DOWN', 'DOWN', 'A', 'UP', 'A');
     assert.deepEqual(await evaluate('powerCalls'), ['shutdown']);
     assert.equal(await evaluate(`document.getElementById('form-modal')`), null);
+});
+
+test('Back, Home and Menu on a remote control', options, async () => {
+    const adminMode = () => evaluate(`document.body.classList.contains('admin-mode')`);
+    await key('ContextMenu');
+    await until(`document.querySelector('.power-menu')`);
+    await key('BrowserBack');
+    assert.equal(await evaluate(`document.getElementById('form-modal')`), null);
+
+    await press('MENU', 'LEFT');
+    for (const name of ['m', 'ArrowRight', 'BrowserBack']) await key(name);
+    assert.equal(await order(), 'abcde');
+    assert.equal(await adminMode(), true);
+    await key('BrowserBack');
+    assert.equal(await adminMode(), false);
+    // The browser goes back by itself as well, which must not leave the dashboard
+    for (let i = 0; i < 3; i++) {
+        await evaluate('history.back()');
+        await sleep(200);
+        assert.equal(await evaluate('location.origin'), base);
+    }
+
+    await evaluate(`document.getElementById('search-input').value = 'x'; window.app.handleSearch()`);
+    await key('BrowserHome');
+    assert.equal(await order(), 'abcde');
+    assert.equal(await selected(), 'a');
+});
+
+test('OK launches the selected app once', options, async () => {
+    await evaluate('window.app.launchApp = () => { window.launches = (window.launches || 0) + 1; }');
+    await key('ArrowRight');
+    await key('Enter');
+    assert.equal(await evaluate('window.launches'), 1);
 });

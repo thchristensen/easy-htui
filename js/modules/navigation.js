@@ -497,15 +497,67 @@ isInGlobalTopRow(element) {
     handleReorderKey(e) {
         if (!this.reorder) return;
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         if (e.key.startsWith('Arrow')) this.moveReorder(e.key.slice(5).toLowerCase());
         else if (!e.repeat && ['Enter', ' ', 'm', 'M'].includes(e.key)) this.finishReorder();
-        else if (e.key === 'Escape') this.cancelReorder();
+        else if (['Escape', 'BrowserBack', 'GoBack'].includes(e.key)) this.cancelReorder();
+    }
+
+    // A page can't stop the browser going back when a remote's Back button is pressed,
+    // so give it a spare history entry to go back to instead of the last website
+    keepBackOnDashboard() {
+        const addSpare = () => {
+            if (!history.state?.spare) history.pushState({ spare: true }, '');
+        };
+        addSpare();
+        window.addEventListener('popstate', addSpare);
+    }
+
+    // Back, Home and Menu on a remote control
+    handleRemoteKey(e) {
+        const isBack = e.key === 'BrowserBack' || e.key === 'GoBack';
+        const isHome = e.key === 'BrowserHome' || e.key === 'GoHome';
+        if (!isBack && !isHome && e.key !== 'ContextMenu') return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.type !== 'keydown' || e.repeat) return;
+
+        if (isBack) this.goBack();
+        else if (isHome) this.goHome();
+        else if (!isModalOpen()) this.app.power.showMenu();
+    }
+
+    // Undo the most recent thing: close the pop-up, clear the search, leave admin mode
+    goBack() {
+        if (isModalOpen()) {
+            this.app.admin.closeModal();
+        } else if (this.app.searchInput.value || document.activeElement === this.app.searchInput) {
+            this.clearSearch();
+            this.enterNavigationMode();
+        } else if (AppState.isAdminMode) {
+            this.app.admin.toggleAdminMode();
+        }
+    }
+
+    goHome() {
+        this.app.admin.closeModal();
+        if (this.app.searchInput.value) this.clearSearch();
+        if (AppState.isAdminMode) this.app.admin.toggleAdminMode();
+        this.enterNavigationMode();
+        this.focusElement(0);
+    }
+
+    clearSearch() {
+        this.app.searchInput.value = '';
+        this.app.handleSearch();
+        this.app.searchInput.blur();
     }
 
     // Setup keyboard event listeners
     setupKeyboardEvents() {
         document.addEventListener('keydown', (e) => this.handleReorderKey(e), true);
+        this.keepBackOnDashboard();
+        for (const type of ['keydown', 'keyup']) document.addEventListener(type, (e) => this.handleRemoteKey(e), true);
 
         document.addEventListener('keydown', (e) => {
             const activeTag = document.activeElement?.tagName;
@@ -544,9 +596,7 @@ isInGlobalTopRow(element) {
             // Don't interfere with search input
             if (document.activeElement === this.app.searchInput || isFormControl) {
                 if (e.key === 'Escape') {
-                    this.app.searchInput.value = '';
-                    this.app.handleSearch();
-                    this.app.searchInput.blur();
+                    this.clearSearch();
                     this.enterNavigationMode();
                 } else if (e.key === 'ArrowDown' || e.key === 'Enter') {
                     if (e.key === 'ArrowDown') {
@@ -586,7 +636,8 @@ isInGlobalTopRow(element) {
                     
                 case 'Enter':
                 case ' ':
-                    if (AppState.isNavigationMode && this.focusableElements[this.currentFocusIndex]) {
+                    // The selected card may have handled this already
+                    if (!e.defaultPrevented && AppState.isNavigationMode && this.focusableElements[this.currentFocusIndex]) {
                         e.preventDefault();
                         this.focusableElements[this.currentFocusIndex].click();
                     }

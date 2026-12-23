@@ -1,4 +1,4 @@
-// Controls websites with a game controller. Runs in every frame of a page, but
+// Controls websites with a game controller or a remote control. Runs in every frame of a page, but
 // only the focused frame reacts, so embedded players work too. It sends nothing
 // anywhere: page content is only used to find what can be selected.
 (() => {
@@ -21,6 +21,9 @@
     const isTop = window === window.top;
     const onHost = (host) => location.hostname === host || location.hostname.endsWith(`.${host}`);
     const passThrough = PASS_THROUGH.some(onHost);
+    // What the buttons on a remote control send
+    const isHomeKey = (event) => event.key === 'BrowserHome' || event.key === 'GoHome';
+    const isMenuKey = (event) => event.key === 'ContextMenu';
     const send = (message) => {
         // Throws once the extension has been reloaded or removed
         try { chrome.runtime.sendMessage(message)?.catch?.(() => {}); } catch { /* page needs a refresh */ }
@@ -97,12 +100,12 @@
         }
 
         // Shown the first few times only
-        async function showHint() {
+        async function showHint(text) {
             const { hintsShown } = await chrome.storage.local.get({ hintsShown: 0 });
             if (hintsShown >= 3) return;
             chrome.storage.local.set({ hintsShown: hintsShown + 1 });
             const { hint } = getOverlay();
-            hint.textContent = 'D-pad or left stick: move  ·  A: select  ·  B: back  ·  Hold View + Menu: dashboard';
+            hint.textContent = text;
             hint.style.display = 'block';
             raiseOverlay();
             setTimeout(() => { hint.style.display = 'none'; }, 6000);
@@ -194,6 +197,7 @@
             raiseOverlay();
         }
 
+        // Returns whether there was anywhere to go
         function move(direction) {
             const candidates = getCandidates();
             const usable = current?.isConnected && !pointer;
@@ -207,7 +211,7 @@
                     .map(({ element, rect }) => ({ element, score: Math.hypot((rect.left + rect.width / 2) - from.x, (rect.top + rect.height / 2) - from.y) }))
                     .sort((a, b) => a.score - b.score)[0];
                 if (nearest) select(nearest.element);
-                return;
+                return Boolean(nearest);
             }
 
             let best = null;
@@ -216,8 +220,11 @@
                 const score = distance(currentRect, rect, direction);
                 if (score !== null && (!best || score < best.score)) best = { element, score };
             }
-            if (best) select(best.element);
-            else if (direction === 'up' || direction === 'down') scroll((direction === 'up' ? -1 : 1) * innerHeight * 0.6);
+            if (best) {
+                select(best.element);
+                return true;
+            }
+            return (direction === 'up' || direction === 'down') && scroll((direction === 'up' ? -1 : 1) * innerHeight * 0.6);
         }
 
         // ── Acting on the page ──────────────────────────────────────────────
@@ -282,7 +289,7 @@
             if (element) hover(element, pointer.x, pointer.y);
         }
 
-        // Scroll whatever is under the selection, or else the page
+        // Scroll whatever is under the selection, or else the page. Returns whether it moved.
         function scroll(amount) {
             let node = pointer ? elementAt(pointer.x, pointer.y) : current;
             for (; node; node = parentOf(node)) {
@@ -290,10 +297,12 @@
                     && /auto|scroll/.test(getComputedStyle(node).overflowY)) {
                     const before = node.scrollTop;
                     node.scrollTop += amount;
-                    if (node.scrollTop !== before) return;
+                    if (node.scrollTop !== before) return true;
                 }
             }
+            const before = window.scrollY;
             window.scrollBy({ top: amount, behavior: 'instant' });
+            return window.scrollY !== before;
         }
 
         // ── Video ───────────────────────────────────────────────────────────
@@ -365,15 +374,43 @@
         }
 
         let lastFillPress = -Infinity;
-        window.addEventListener('message', (event) => {
-            if (typeof event.data?.easyHtuiFill !== 'boolean') return;
-            // Only just after a real button press, so adverts can't enlarge themselves
-            if (performance.now() - lastFillPress > 1500 || event.data.easyHtuiFill === Boolean(filled)) return;
-            const frame = Array.from(document.querySelectorAll('iframe')).find(({ contentWindow }) => contentWindow === event.source);
-            if (!frame) return;
+        let earlyFill = null; // a request that arrived before news of the button press
+
+        function onFillPress() {
+            lastFillPress = performance.now();
+            if (earlyFill && lastFillPress - earlyFill.time < 1500) fillFrame(earlyFill.frame, earlyFill.fill);
+            earlyFill = null;
+        }
+
+        function fillFrame(frame, fill) {
+            if (fill === Boolean(filled)) return;
             setFilled(frame, null);
             if (!isTop) window.parent.postMessage({ easyHtuiFill: Boolean(filled) }, '*');
+        }
+
+        const findFrame = (source) => Array.from(document.querySelectorAll('iframe')).find(({ contentWindow }) => contentWindow === source);
+
+        window.addEventListener('message', (event) => {
+            if (event.data?.easyHtuiLeave === true) {
+                // Arrows ran out of things to select in there. It can only give up its own focus.
+                const frame = findFrame(event.source);
+                if (frame && document.activeElement === frame) leaveFrame(frame);
+                return;
+            }
+            const fill = event.data?.easyHtuiFill;
+            if (typeof fill !== 'boolean') return;
+            const frame = findFrame(event.source);
+            if (!frame) return;
+            // Only just after a real button press, so adverts can't enlarge themselves
+            if (performance.now() - lastFillPress > 1500) earlyFill = { frame, fill, time: performance.now() };
+            else fillFrame(frame, fill);
         });
+
+        function leaveFrame(frame) {
+            frame.blur();
+            window.focus();
+            select(frame);
+        }
 
         function seek(video, seconds) {
             const site = Object.keys(SEEK_BUTTONS).find(onHost);
@@ -387,6 +424,7 @@
         chrome.runtime.onMessage.addListener(({ type, action }) => {
             if (type !== 'video') return;
             if (action === 'fill') {
+                onFillPress();
                 toggleFill();
                 return;
             }
@@ -474,10 +512,7 @@
             }
             // B leaves an embedded frame, and the page around it takes over again
             if (inEmbeddedFrame && document.hasFocus() && fired.B) {
-                const frame = document.activeElement;
-                frame.blur();
-                window.focus();
-                select(frame);
+                leaveFrame(document.activeElement);
                 return;
             }
             if (!active) return;
@@ -516,8 +551,141 @@
             for (const button of Object.keys(nextFireTimes)) delete nextFireTimes[button];
             lastFrame = performance.now();
             requestAnimationFrame(frame);
-            if (isTop && !passThrough) showHint();
+            if (isTop && !passThrough) showHint('D-pad or left stick: move  ·  A: select  ·  B: back  ·  Hold View + Menu: dashboard');
         }
+
+        // ── Reading a remote control ────────────────────────────────────────
+        // Remotes act as keyboards, so arrows and Enter still have to work for typing
+
+        const KEY_REPEAT_MS = 120;
+        const PICKERS = ['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'];
+        let lastMoveKey = 0;
+        let drawing = false;
+
+        function focusedElement() {
+            let element = document.activeElement;
+            while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+            return element;
+        }
+
+        const isTextBox = (element) => Boolean(element) && (element.isContentEditable || element.tagName === 'TEXTAREA'
+            || (element.tagName === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', ...PICKERS].includes(element.type)));
+
+        // Whether the focused element needs this key itself
+        function isKeyInUse(element, key) {
+            if (!element) return false;
+            const vertical = key === 'ArrowUp' || key === 'ArrowDown';
+            if (isTextBox(element)) {
+                if (key === 'Enter') return true;
+                const suggesting = element.getAttribute('aria-expanded') === 'true';
+                const multiline = element.isContentEditable || (element.tagName === 'TEXTAREA' && element.getAttribute('role') !== 'combobox');
+                if (vertical) return suggesting || (multiline && Boolean(element.value ?? element.textContent));
+                return Boolean(element.value ?? element.textContent); // moves the text cursor
+            }
+            if (element.type === 'range' || element.getAttribute('role') === 'slider') return !vertical && key !== 'Enter';
+            if (element.tagName === 'INPUT' && PICKERS.includes(element.type)) return true;
+            // A list someone opened with the mouse
+            return element.tagName === 'SELECT' && element !== current;
+        }
+
+        // A video taking up the whole screen, where arrows should skip like on a TV.
+        // Muted ones are usually decoration behind a menu.
+        function isWatching() {
+            if (filled || document.fullscreenElement) return true;
+            const video = findVideo();
+            if (!video || video.muted) return false;
+            const rect = video.getBoundingClientRect();
+            return rect.width >= innerWidth * 0.9 && rect.height >= innerHeight * 0.85;
+        }
+
+        const hasSelection = () => Boolean(current?.isConnected) && !filled
+            && current.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+
+        // The controller has its own drawing loop
+        function drawForKeys() {
+            if (drawing) return;
+            drawing = true;
+            const draw = () => {
+                if (!running) drawOverlay();
+                drawing = Boolean(current?.isConnected);
+                if (drawing) requestAnimationFrame(draw);
+            };
+            requestAnimationFrame(draw);
+        }
+
+        // Returns whether the key was used
+        function pressKey(event) {
+            const { key, repeat } = event;
+            const direction = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[key];
+            const element = focusedElement();
+            if ((!direction && key !== 'Enter') || isKeyInUse(element, key)) return false;
+
+            if (repeat && (!direction || performance.now() - lastMoveKey < KEY_REPEAT_MS)) return true;
+            lastMoveKey = performance.now();
+
+            if (isWatching() && !hasSelection()) {
+                if (key === 'Enter') send({ type: 'video', action: 'play' });
+                else if (direction === 'left') send({ type: 'video', action: 'back' });
+                else if (direction === 'right') send({ type: 'video', action: 'forward' });
+                else if (!filled) {
+                    clearSelection();
+                    move(direction); // to the player's own buttons
+                    drawForKeys();
+                }
+                return true;
+            }
+
+            if (key === 'Enter') {
+                if (!hasSelection()) return false;
+                activateSelection();
+                return true;
+            }
+            // Carry on from wherever the page put the focus
+            if (!hasSelection() && element && element !== document.body && element.matches(SELECTABLE)) current = element;
+            pointer = null;
+            // Nothing further that way in an embedded page, so go back to the page around it
+            if (!move(direction) && !isTop) {
+                clearSelection();
+                window.parent.postMessage({ easyHtuiLeave: true }, '*');
+            }
+            drawForKeys();
+            if (isTop) showKeyHint();
+            return true;
+        }
+
+        let keyHintShown = false;
+        function showKeyHint() {
+            if (keyHintShown) return;
+            keyHintShown = true;
+            showHint('Arrows: move  ·  OK: select  ·  Home: dashboard  ·  Menu: fill the screen with the video');
+        }
+
+        let heldKey = null; // a Home or Menu press that hasn't been released yet
+
+        function onKey(event) {
+            if (!event.isTrusted || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+            const isDown = event.type === 'keydown';
+            let used = false;
+            // Back is missing here because the browser goes back by itself, and a page can't stop it
+            if (isHomeKey(event) || (!passThrough && isMenuKey(event) && !isTextBox(focusedElement()))) {
+                used = true;
+                // Act on release, or the next page would get the release and might act on it
+                if (isDown) {
+                    heldKey = event.key;
+                } else if (heldKey === event.key) {
+                    heldKey = null;
+                    send(isHomeKey(event) ? { type: 'home' } : { type: 'video', action: 'fill' });
+                }
+            } else if (isDown && !passThrough) {
+                used = pressKey(event);
+            }
+            if (used) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }
+        }
+        window.addEventListener('keydown', onKey, true);
+        window.addEventListener('keyup', onKey, true);
 
         window.addEventListener('gamepadconnected', run);
         // A controller that was already in use may not announce itself on a new page

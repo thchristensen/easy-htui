@@ -278,6 +278,7 @@ class EasyHTUI {
         card.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
+                if (e.repeat) return; // still held down from the first press
                 if (AppState.isAdminMode) {
                     this.admin.showEditAppForm(app);
                 } else {

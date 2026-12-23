@@ -16,6 +16,7 @@ A customizable entertainment hub for managing your apps, games, and streaming se
 - **Category Styles** (`default`, `compact`, `portrait`, `landscape`, `list`, `large`, `minimal`)
 - **Recently Used** row tracked automatically in `localStorage`
 - **Weather Widget** that needs no API key (Open-Meteo), or uses your OpenWeather key if you have one
+- **Return from Games** with Home on a remote or a button combination on a controller
 - **Power Menu** for sleep, restart, shut down, and closing the kiosk
 - **Atomic Config Backups** with timestamped rotation and export/import
 
@@ -121,6 +122,13 @@ Remotes that act as a keyboard work, such as most with a USB receiver, or an inf
 
 If a button doesn't work, `remote-test.ps1` shows what each button sends.
 
+### Return from Games and Programs
+
+In kiosk mode, press **Home** on a remote, or hold **View + Menu** (Share + Options on PlayStation) for about a second. The game keeps running in the background, so quit it from its own menu when you are done. The dashboard also comes back when a program closes and leaves only the desktop.
+
+- Works with Xbox (XInput), DualShock 4 and DualSense controllers. The game sees the buttons as well.
+- Programs running as administrator may not give way.
+
 ### App Types
 
 - **Website**: Any `http://` or `https://` URL
@@ -138,6 +146,7 @@ Stored in the project directory (`config/config.json`, `config/backups/`, `user_
 easy-htui/
 ├── server.js               # Local Express API (bound to 127.0.0.1)
 ├── open-meteo.js           # Weather without an API key
+├── kiosk-helper.cs         # Brings the dashboard back from games (started by kiosk.js)
 ├── kiosk.js                # Runs the server and kiosk browser without console windows
 ├── kiosk-extension/        # Optional browser extension: controller support on websites
 ├── test/                   # Automated tests (npm test)

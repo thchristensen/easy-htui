@@ -102,6 +102,21 @@ async function waitForKioskToClose(browserProcess, profileDir) {
     while (fs.existsSync(path.join(profileDir, 'lockfile'))) await sleep(1000);
 }
 
+// Brings the dashboard back from games (see kiosk-helper.cs). The kiosk works without it.
+function startHelper(browserId) {
+    const helper = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+        "$ErrorActionPreference = 'Stop'; Add-Type -Path $env:HTUI_HELPER -ReferencedAssemblies System.Windows.Forms; [KioskHelper]::Run([int]$env:HTUI_BROWSER_ID)"
+    ], {
+        windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
+        env: { ...process.env, HTUI_HELPER: path.join(__dirname, 'kiosk-helper.cs'), HTUI_BROWSER_ID: String(browserId) }
+    });
+    let errors = '';
+    helper.stderr.on('data', data => { errors += data; });
+    helper.on('error', error => log(`Helper could not start: ${error.message}`));
+    helper.on('exit', code => { if (code) log(`Helper stopped with code ${code}: ${errors.trim()}`); });
+    return helper;
+}
+
 // Ask the browser to close like Alt+F4 does, so it saves its data. Force it if it won't.
 async function closeBrowser(browserProcess) {
     const taskkill = (...args) => spawn('taskkill', ['/PID', String(browserProcess.pid), ...args], { windowsHide: true, stdio: 'ignore' })
@@ -131,6 +146,7 @@ async function main() {
     const server = await startServer();
     log(`${server ? 'Server started' : 'Using the server that is already running'}, opening ${name}`);
 
+    let helper;
     try {
         const browserProcess = spawn(exePath, [
             '--kiosk',
@@ -141,6 +157,7 @@ async function main() {
             '--disable-background-mode',
             '--hide-crash-restore-bubble'
         ], { stdio: 'ignore' });
+        if (browserProcess.pid) helper = startHelper(browserProcess.pid);
         if (server) {
             server.on('exit', () => process.exit(0)); // stopped by stop.bat
             server.on('message', ({ type }) => { if (type === 'exit') closeBrowser(browserProcess); });
@@ -148,6 +165,10 @@ async function main() {
         await waitForKioskToClose(browserProcess, profileDir);
         log('Kiosk closed');
     } finally {
+        if (helper) {
+            helper.removeAllListeners('exit');
+            helper.kill();
+        }
         if (server) {
             server.removeAllListeners('exit');
             server.kill();

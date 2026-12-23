@@ -52,6 +52,7 @@ export class AdminManager {
             <button onclick="window.app.admin.showImportConfig()">Import Config</button>
             <button onclick="window.app.admin.showBackupsModal()">Restore Backup</button>
             <button onclick="window.app.admin.cleanupLaunchers()">Cleanup Launchers</button>
+            <button onclick="window.app.admin.clearRecentApps()">Clear Recently Used</button>
         `;
         
         document.body.appendChild(panel);
@@ -905,6 +906,15 @@ export class AdminManager {
     }
 
     // Cleanup functions
+    async clearRecentApps() {
+        const confirmed = await this.showConfirmModal('Clear all recently used apps?');
+        if (!confirmed) return;
+
+        localStorage.removeItem('easyhtui_recent');
+        this.app.renderApps();
+        this.app.showBriefMessage('Recently used apps cleared');
+    }
+
     async cleanupLaunchers() {
         const confirmed = await this.showConfirmModal('This will remove any legacy launcher files. Continue?');
         if (!confirmed) return;

@@ -1,5 +1,5 @@
 // Admin module - handles admin mode, CRUD operations, and forms
-import { AppState } from '../app.js';
+import { AppState, MIN_CARDS_PER_ROW, MAX_CARDS_PER_ROW } from '../app.js';
 import { escapeHtml } from './utils.js';
 
 export class AdminManager {
@@ -44,6 +44,11 @@ export class AdminManager {
         panel.className = 'admin-panel';
         panel.innerHTML = `
             <h3>Admin Panel</h3>
+            <div class="card-size-control">
+                <label for="card-size-slider">Default card size <span id="card-size-value"></span></label>
+                <input type="range" id="card-size-slider" min="${MIN_CARDS_PER_ROW}" max="${MAX_CARDS_PER_ROW}" step="1">
+                <button type="button" id="card-size-reset">Reset Card Size</button>
+            </div>
             <button onclick="window.app.admin.showAddAppForm()">Add New App</button>
             <button onclick="window.app.admin.showAddCategoryForm()">Add New Category</button>
             <button onclick="window.app.weather.showSettings()">Weather Settings</button>
@@ -55,6 +60,62 @@ export class AdminManager {
         `;
         
         document.body.appendChild(panel);
+        this.setupCardSizeControl();
+    }
+
+    // Card size slider: right = bigger cards = fewer per row
+    setupCardSizeControl() {
+        const slider = document.getElementById('card-size-slider');
+        const label = document.getElementById('card-size-value');
+        const flip = (value) => MIN_CARDS_PER_ROW + MAX_CARDS_PER_ROW - value;
+
+        const show = (cardsPerRow) => {
+            this.app.applyDefaultCardSize(cardsPerRow);
+            slider.value = flip(cardsPerRow ?? this.getAutomaticCardsPerRow());
+            label.textContent = cardsPerRow ? `${cardsPerRow} per row` : 'Automatic';
+        };
+
+        show(AppState.config.defaultCardsPerRow);
+
+        slider.addEventListener('input', () => {
+            const cardsPerRow = flip(Number(slider.value));
+            show(cardsPerRow);
+            this.saveCardSize(cardsPerRow, show);
+        });
+        document.getElementById('card-size-reset').addEventListener('click', () => {
+            show(undefined);
+            this.saveCardSize(undefined, show);
+        });
+    }
+
+    // Cards per row when the size is automatic (300px min width and 20px gap, inside 20px side padding)
+    getAutomaticCardsPerRow() {
+        const columns = Math.floor((this.app.mainContent.clientWidth - 40 + 20) / 320);
+        return Math.min(MAX_CARDS_PER_ROW, Math.max(MIN_CARDS_PER_ROW, columns));
+    }
+
+    // Save after a short pause, since every save also writes a config backup
+    saveCardSize(cardsPerRow, show) {
+        clearTimeout(this.cardSizeSaveTimer);
+        this.cardSizeSaveTimer = setTimeout(async () => {
+            const previous = AppState.config.defaultCardsPerRow;
+            if (previous === cardsPerRow) return;
+            AppState.config.defaultCardsPerRow = cardsPerRow;
+            try {
+                const response = await fetch('/api/config', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(AppState.config)
+                });
+                if (!response.ok) throw new Error((await response.json()).error || response.statusText);
+                this.app.showBriefMessage('Card size saved');
+            } catch (error) {
+                AppState.config.defaultCardsPerRow = previous;
+                if (document.getElementById('card-size-slider')) show(previous);
+                else this.app.applyDefaultCardSize(previous);
+                this.app.showError('Failed to save card size: ' + error.message);
+            }
+        }, 600);
     }
 
     // Hide admin panel

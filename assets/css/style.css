@@ -191,7 +191,8 @@ main {
 
 .apps-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  /* --default-card-columns is set from the admin panel's card size slider */
+  grid-template-columns: var(--default-card-columns, repeat(auto-fill, minmax(300px, 1fr)));
   gap: 20px;
   padding: 0 0 10px 0;
 }
@@ -790,6 +791,26 @@ body.navigation-mode::after {
 .admin-panel button:hover {
   background: rgba(255, 255, 255, 0.2);
   border-color: rgba(122, 146, 199, 0.5);
+}
+
+.card-size-control {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+  font-size: 0.85rem;
+}
+
+.card-size-control label {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.card-size-control input {
+  width: 100%;
+  accent-color: rgba(122, 146, 199, 1);
+  cursor: pointer;
 }
 
 /* Admin Controls on Cards */

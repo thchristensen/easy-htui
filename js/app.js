@@ -12,6 +12,10 @@ export const AppState = {
     isNavigationMode: false
 };
 
+// Limits for the default card size setting
+export const MIN_CARDS_PER_ROW = 2;
+export const MAX_CARDS_PER_ROW = 8;
+
 // Main application class
 class EasyHTUI {
     constructor() {
@@ -76,8 +80,19 @@ class EasyHTUI {
         }
     }
 
+    // Set how many cards fit in a row in the default style (unset = automatic)
+    applyDefaultCardSize(cardsPerRow) {
+        const root = document.documentElement;
+        if (Number.isInteger(cardsPerRow) && cardsPerRow >= MIN_CARDS_PER_ROW && cardsPerRow <= MAX_CARDS_PER_ROW) {
+            root.style.setProperty('--default-card-columns', `repeat(${cardsPerRow}, minmax(0, 1fr))`);
+        } else {
+            root.style.removeProperty('--default-card-columns');
+        }
+    }
+
     // Render all apps in categories
     renderApps(appsToRender = null) {
+        this.applyDefaultCardSize(AppState.config.defaultCardsPerRow);
         this.mainContent.innerHTML = '';
 
         // Show recently used row only on normal (unfiltered, non-admin) render

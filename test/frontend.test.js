@@ -13,7 +13,8 @@ const sources = {
     app: read('app.js'),
     admin: read('modules/admin.js'),
     navigation: read('modules/navigation.js'),
-    weather: read('modules/weather.js')
+    weather: read('modules/weather.js'),
+    power: read('modules/power.js')
 };
 const methods = Object.fromEntries(Object.entries(sources).map(([name, source]) => [
     name, new Set([...source.matchAll(/^ {0,4}(?:async )?(\w+)\([^\n]*\) \{\r?$/gm)].map(match => match[1]))
@@ -29,7 +30,7 @@ test('every method that is called exists', () => {
             if (!DOM_METHODS.has(method)) check(name, name, method);
         }
         for (const [, method] of source.matchAll(/\bthis\.app\.(\w+)\(/g)) check(name, 'app', method);
-        for (const [, owner, method] of source.matchAll(/\b(?:this|this\.app|window\.app)\.(admin|navigation|weather)\.(\w+)\(/g)) {
+        for (const [, owner, method] of source.matchAll(/\b(?:this|this\.app|window\.app)\.(admin|navigation|weather|power)\.(\w+)\(/g)) {
             check(name, owner, method);
         }
     }

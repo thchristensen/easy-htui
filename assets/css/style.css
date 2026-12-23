@@ -469,6 +469,26 @@ main {
   opacity: 1;
 }
 
+/* Card being moved */
+.app-card.reordering,
+.app-card.reordering:focus {
+  outline: 4px solid #ffc94d;
+  box-shadow: 0 8px 30px rgba(255, 201, 77, 0.45);
+}
+
+.reorder-hint {
+  position: fixed;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 12px 22px;
+  border-radius: 10px;
+  background: rgba(15, 19, 29, 0.95);
+  border: 1px solid #ffc94d;
+  white-space: pre;
+  z-index: 1500;
+}
+
 /* Active state */
 .app-card:active {
   transform: translateY(-2px) scale(1.01);
@@ -616,6 +636,21 @@ kbd {
   background: rgba(255, 255, 255, 0.3);
 }
 
+.modal-content button:focus {
+  outline: 3px solid rgba(122, 146, 199, 0.9);
+  outline-offset: 2px;
+}
+
+.power-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.power-menu button {
+  padding: 14px 20px;
+}
+
 html.navigation-mode,
 body.navigation-mode {
   cursor: none;
@@ -748,10 +783,14 @@ body.navigation-mode::after {
 
 .tools{
       display: flex;
+    gap: 12px;
     flex-direction: row-reverse;
     align-items: center;
-    justify-content: space-between;
     width: 100%;
+}
+
+.tools .weather-container {
+  margin-right: auto; /* stays on the left, apart from the buttons */
 }
 
 /* Admin Panel */

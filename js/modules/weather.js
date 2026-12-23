@@ -73,7 +73,7 @@ export class WeatherManager {
         if (!this.container || !this.icon || !this.temp || !this.desc) return;
         
         if (weatherData) {
-            // Set weather icon from OpenWeather
+            // Both weather sources use OpenWeather's icon codes
             this.icon.src = `https://openweathermap.org/img/wn/${weatherData.icon}@2x.png`;
             this.icon.alt = weatherData.description;
             
@@ -138,10 +138,10 @@ export class WeatherManager {
                         <input type="checkbox" name="enabled" ${weatherConfig.enabled ? 'checked' : ''}> 
                         Enable Weather Display
                     </label>
-                    <label>OpenWeather API Key: 
-                        <input type="text" name="apiKey" value="${escapeHtml(weatherConfig.apiKey || '')}" placeholder="Get free API key from openweathermap.org">
+                    <label>OpenWeather API Key (optional):
+                        <input type="text" name="apiKey" value="${escapeHtml(weatherConfig.apiKey || '')}" placeholder="Leave empty to use Open-Meteo">
                         <small style="color: rgba(255,255,255,0.7); font-size: 0.8rem;">
-                            Sign up for free at <a href="https://openweathermap.org/api" id="openweather-link" style="color: rgba(122, 146, 199, 1);">openweathermap.org</a>
+                            Not needed: weather comes from Open-Meteo without one. To use OpenWeather instead, get a key at <a href="https://openweathermap.org/api" id="openweather-link" style="color: rgba(122, 146, 199, 1);">openweathermap.org</a>
                         </small>
                     </label>
                     <label>Location: 
@@ -285,13 +285,11 @@ export class WeatherManager {
     // Get current weather status
     getStatus() {
         const isEnabled = AppState.config.weather?.enabled || false;
-        const hasApiKey = !!(AppState.config.weather?.apiKey && 
-                           AppState.config.weather.apiKey !== 'YOUR_OPENWEATHER_API_KEY');
         const hasLocation = !!(AppState.config.weather?.location);
         
         return {
             enabled: isEnabled,
-            configured: hasApiKey && hasLocation,
+            configured: hasLocation,
             location: AppState.config.weather?.location || 'Not set',
             units: AppState.config.weather?.units || 'metric',
             updateInterval: AppState.config.weather?.updateInterval || 600000

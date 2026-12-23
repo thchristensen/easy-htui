@@ -5,6 +5,7 @@ const cors = require('cors');
 const bodyParser = require('body-parser');
 const { spawn } = require('child_process');
 const https = require('https');
+const { fetchOpenMeteo } = require('./open-meteo');
 
 const app = express();
 const PORT = (process.env.PORT !== undefined && process.env.PORT !== '') ? Number(process.env.PORT) : 3000;
@@ -569,10 +570,11 @@ app.put('/api/apps/:id', async (req, res) => {
 app.post('/api/apps/:id/move', async (req, res) => {
     try {
         const { id } = req.params;
-        const { category, direction } = req.body || {};
+        const { category, direction, index } = req.body || {};
+        const toIndex = Number.isInteger(index);
 
-        if (!category || !direction || !['left', 'right'].includes(direction)) {
-            return res.status(400).json({ error: 'Category and valid direction (left/right) are required' });
+        if (!category || (!toIndex && !['left', 'right'].includes(direction))) {
+            return res.status(400).json({ error: 'Category and either an index or a direction (left/right) are required' });
         }
 
         const config = await readConfig();
@@ -588,20 +590,22 @@ app.post('/api/apps/:id/move', async (req, res) => {
             return res.status(404).json({ error: 'App not found in specified category' });
         }
 
-        const newIndex = direction === 'left' ? currentIndex - 1 : currentIndex + 1;
+        const newIndex = toIndex ? index : currentIndex + (direction === 'left' ? -1 : 1);
+        const destination = toIndex ? `to position ${newIndex + 1}` : direction;
 
         if (newIndex < 0 || newIndex >= apps.length) {
-            return res.status(400).json({ error: `Cannot move app ${direction} - already at boundary` });
+            return res.status(400).json({ error: `Cannot move app ${destination} - outside the category` });
         }
 
-        [apps[currentIndex], apps[newIndex]] = [apps[newIndex], apps[currentIndex]];
+        const [moved] = apps.splice(currentIndex, 1);
+        apps.splice(newIndex, 0, moved);
 
         await writeConfig(config);
-        await logMessage(`Moved app "${apps[newIndex].name}" ${direction} in category "${category}"`, 'info');
+        await logMessage(`Moved app "${moved.name}" ${destination} in category "${category}"`, 'info');
 
         res.json({
             success: true,
-            message: `App moved ${direction} successfully`,
+            message: `App moved ${destination} successfully`,
             newPosition: newIndex
         });
     } catch (error) {
@@ -786,6 +790,47 @@ app.post('/api/launch/:id', async (req, res) => {
     }
 });
 
+// kiosk.js sets this and listens for the exit message
+const canExit = Boolean(process.send && process.env.EASYHTUI_KIOSK);
+
+const SYSTEM32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+const POWER_COMMANDS = {
+    // Unlike the common rundll32 command, this doesn't hibernate instead of sleeping
+    sleep: [path.join(SYSTEM32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-Command',
+        "Add-Type -AssemblyName System.Windows.Forms; if (-not [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)) { exit 1 }"]],
+    restart: [path.join(SYSTEM32, 'shutdown.exe'), ['/r', '/t', '0']],
+    shutdown: [path.join(SYSTEM32, 'shutdown.exe'), ['/s', '/t', '0']]
+};
+
+app.post('/api/power', async (req, res) => {
+    const { action } = req.body || {};
+    // Never let another computer turn this one off, even if HOST opens up the server
+    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) {
+        return res.status(403).json({ error: 'Only available on this computer' });
+    }
+
+    if (action === 'exit') {
+        if (!canExit) return res.status(409).json({ error: 'Easy HTUI was not started by the kiosk launcher' });
+        await logMessage('Closing the kiosk', 'info');
+        res.json({ success: true });
+        process.send({ type: 'exit' });
+        return;
+    }
+
+    if (typeof action !== 'string' || !Object.hasOwn(POWER_COMMANDS, action)) {
+        return res.status(400).json({ error: 'Unknown power action' });
+    }
+
+    await logMessage(`Power action: ${action}`, 'info');
+    const [command, args] = POWER_COMMANDS[action];
+    const child = spawn(command, args, { stdio: 'ignore', windowsHide: true });
+    child.on('error', error => logMessage(`Power action ${action} failed: ${error.message}`, 'error'));
+    child.on('exit', code => {
+        if (code) logMessage(`Power action ${action} failed with code ${code}`, 'error');
+    });
+    res.json({ success: true });
+});
+
 // Get server status and stats
 app.get('/api/status', async (req, res) => {
     try {
@@ -808,6 +853,7 @@ app.get('/api/status', async (req, res) => {
         res.json({
             status: 'running',
             uptime: process.uptime(),
+            canExit,
             stats: {
                 totalApps,
                 totalCategories,
@@ -852,8 +898,17 @@ app.post('/api/cleanup-launchers', async (req, res) => {
     }
 });
 
-// Weather API helper function
-async function fetchWeatherData(apiKey, location, units = 'metric') {
+const hasWeatherKey = (weather) => Boolean(weather?.apiKey && weather.apiKey !== 'YOUR_OPENWEATHER_API_KEY');
+
+// OpenWeather if there is a key for it, otherwise Open-Meteo, which needs none
+function fetchWeather(weather) {
+    const units = weather.units || 'metric';
+    return hasWeatherKey(weather)
+        ? fetchOpenWeather(weather.apiKey, weather.location, units)
+        : fetchOpenMeteo(weather.location, units);
+}
+
+async function fetchOpenWeather(apiKey, location, units) {
     return new Promise((resolve, reject) => {
         const url = `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(location)}&appid=${encodeURIComponent(apiKey)}&units=${encodeURIComponent(units)}`;
 
@@ -908,10 +963,6 @@ app.get('/api/weather', async (req, res) => {
             return res.status(404).json({ error: 'Weather feature is disabled' });
         }
 
-        if (!config.weather.apiKey || config.weather.apiKey === 'YOUR_OPENWEATHER_API_KEY') {
-            return res.status(400).json({ error: 'Weather API key not configured' });
-        }
-
         if (!config.weather.location) {
             return res.status(400).json({ error: 'Weather location not configured' });
         }
@@ -925,11 +976,7 @@ app.get('/api/weather', async (req, res) => {
             return res.json({ ...weatherCache.data, cached: true });
         }
 
-        const weatherData = await fetchWeatherData(
-            config.weather.apiKey,
-            config.weather.location,
-            units
-        );
+        const weatherData = await fetchWeather(config.weather);
 
         if (weatherData.success) {
             weatherCache = { key: cacheKey, data: weatherData, expiresAt: Date.now() + ttl };
@@ -951,20 +998,16 @@ app.get('/api/weather/test', async (req, res) => {
             timestamp: new Date().toISOString(),
             configExists: !!config.weather,
             weatherEnabled: config.weather?.enabled || false,
-            hasApiKey: !!(config.weather?.apiKey && config.weather.apiKey !== 'YOUR_OPENWEATHER_API_KEY'),
+            hasApiKey: hasWeatherKey(config.weather),
             apiKeyLength: config.weather?.apiKey?.length || 0,
             location: config.weather?.location || 'Not set',
             units: config.weather?.units || 'Not set',
             updateInterval: config.weather?.updateInterval || 'Not set'
         };
 
-        if (testResult.weatherEnabled && testResult.hasApiKey && config.weather.location) {
+        if (testResult.weatherEnabled && config.weather.location) {
             try {
-                const weatherData = await fetchWeatherData(
-                    config.weather.apiKey,
-                    config.weather.location,
-                    config.weather.units || 'metric'
-                );
+                const weatherData = await fetchWeather(config.weather);
                 testResult.apiCallResult = weatherData.success ? 'SUCCESS' : 'FAILED';
                 testResult.apiError = weatherData.success ? null : weatherData.error;
                 testResult.weatherData = weatherData.success ? weatherData : null;
@@ -974,7 +1017,7 @@ app.get('/api/weather/test', async (req, res) => {
             }
         } else {
             testResult.apiCallResult = 'SKIPPED';
-            testResult.apiError = 'Missing required configuration';
+            testResult.apiError = 'Turn the weather on, enter a location and save first';
         }
 
         res.json(testResult);

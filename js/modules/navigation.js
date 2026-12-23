@@ -15,6 +15,9 @@ export class NavigationManager {
         this.gamepadIndex = -1;
         this.nextFireTimes = {}; // held gamepad buttons -> when they may repeat
         this.gamepadReady = false;
+        this.hasHadFocus = false;
+        this.waitForRelease = false;
+        this.reorder = null; // { card, grid, startIndex } while a card is picked up
         this.navigationDelay = 75; // ms
         this.lastNavigationTime = 0;
     }
@@ -406,6 +409,7 @@ isInGlobalTopRow(element) {
 
     // Exit navigation mode
     exitNavigationMode() {
+        this.cancelReorder();
         AppState.isNavigationMode = false;
         document.body.classList.remove('navigation-mode');
         
@@ -420,8 +424,89 @@ isInGlobalTopRow(element) {
         }
     }
 
+    // ── Moving a card with the controller or keyboard (admin mode) ──────────
+
+    startReorder() {
+        const card = this.focusableElements[this.currentFocusIndex];
+        if (!card || !AppState.isAdminMode || !AppState.isNavigationMode) return;
+        // Search results leave cards out, so a position there means nothing
+        if (this.app.searchInput.value.trim()) {
+            this.app.showBriefMessage('Clear the search to move apps');
+            return;
+        }
+        const grid = card.parentElement;
+        this.reorder = { card, grid, startIndex: Array.from(grid.children).indexOf(card) };
+        card.classList.add('reordering');
+
+        const hint = document.createElement('div');
+        hint.id = 'reorder-hint';
+        hint.className = 'reorder-hint';
+        hint.textContent = `Moving ${card.dataset.appName}  ·  A / Enter: drop  ·  B / Esc: cancel`;
+        document.body.appendChild(hint);
+    }
+
+    moveReorder(direction) {
+        const { card, grid } = this.reorder;
+        const cards = Array.from(grid.children);
+        const index = cards.indexOf(card);
+        const columns = cards.filter(other => other.offsetTop === cards[0].offsetTop).length;
+        const lastRow = Math.floor((cards.length - 1) / columns);
+
+        let target = index;
+        if (direction === 'left') target = index - 1;
+        if (direction === 'right') target = index + 1;
+        if (direction === 'up') target = index - columns;
+        if (direction === 'down' && Math.floor(index / columns) < lastRow) {
+            target = Math.min(index + columns, cards.length - 1);
+        }
+        if (target < 0 || target >= cards.length || target === index) return;
+        this.placeReorderCard(target);
+    }
+
+    placeReorderCard(index) {
+        const { card, grid } = this.reorder;
+        const others = Array.from(grid.children).filter(other => other !== card);
+        grid.insertBefore(card, others[index] || null);
+        this.focusableElements = Array.from(document.querySelectorAll('.app-card'));
+        this.currentFocusIndex = this.focusableElements.indexOf(card);
+        this.focusElement(this.currentFocusIndex, false);
+    }
+
+    async finishReorder() {
+        const { card, grid, startIndex } = this.reorder;
+        const index = Array.from(grid.children).indexOf(card);
+        this.endReorder();
+        if (index !== startIndex) {
+            await this.app.admin.saveAppPosition(card.dataset.appId, grid.parentElement.dataset.category, index);
+        }
+    }
+
+    cancelReorder() {
+        if (!this.reorder) return;
+        this.placeReorderCard(this.reorder.startIndex);
+        this.endReorder();
+    }
+
+    endReorder() {
+        this.reorder.card.classList.remove('reordering');
+        document.getElementById('reorder-hint')?.remove();
+        this.reorder = null;
+    }
+
+    // Runs before every other key handler, so Enter drops the card instead of opening it
+    handleReorderKey(e) {
+        if (!this.reorder) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key.startsWith('Arrow')) this.moveReorder(e.key.slice(5).toLowerCase());
+        else if (!e.repeat && ['Enter', ' ', 'm', 'M'].includes(e.key)) this.finishReorder();
+        else if (e.key === 'Escape') this.cancelReorder();
+    }
+
     // Setup keyboard event listeners
     setupKeyboardEvents() {
+        document.addEventListener('keydown', (e) => this.handleReorderKey(e), true);
+
         document.addEventListener('keydown', (e) => {
             const activeTag = document.activeElement?.tagName;
             const isFormControl = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
@@ -439,7 +524,20 @@ isInGlobalTopRow(element) {
                 if (e.key === 'Escape') {
                     e.preventDefault();
                     this.app.admin.closeModal();
+                } else if (activeTag === 'BUTTON' && e.key.startsWith('Arrow')) {
+                    // TV remotes have arrows but no Tab key
+                    e.preventDefault();
+                    const forward = e.key === 'ArrowDown' || e.key === 'ArrowRight';
+                    this.moveControlFocus(this.getControls(this.getActiveModal()), forward ? 1 : -1);
                 }
+                return;
+            }
+
+            // Pick up the selected card
+            if (e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.altKey && !e.metaKey
+                && !isFormControl && AppState.isAdminMode && AppState.isNavigationMode) {
+                e.preventDefault();
+                this.startReorder();
                 return;
             }
             
@@ -526,6 +624,18 @@ isInGlobalTopRow(element) {
     // Setup gamepad support
     setupGamepadSupport() {
         const pollGamepad = () => {
+            requestAnimationFrame(pollGamepad);
+
+            // Browsers report the controller even while another program is in front,
+            // so leave it alone then. A dashboard that has never had focus still
+            // responds, because Windows can start programs without focusing them.
+            if (document.hasFocus()) {
+                this.hasHadFocus = true;
+            } else if (this.hasHadFocus) {
+                this.waitForRelease = true;
+                return;
+            }
+
             const gamepads = navigator.getGamepads();
             
             for (let i = 0; i < gamepads.length; i++) {
@@ -541,8 +651,6 @@ isInGlobalTopRow(element) {
                     this.handleGamepadInput(gamepad);
                 }
             }
-            
-            requestAnimationFrame(pollGamepad);
         };
         
         // Start polling
@@ -589,6 +697,8 @@ isInGlobalTopRow(element) {
             a: this.shouldFire('a', isPressed(0)),
             b: this.shouldFire('b', isPressed(1)),
             x: this.shouldFire('x', isPressed(2)),
+            y: this.shouldFire('y', isPressed(3)),
+            view: this.shouldFire('view', isPressed(8)),
             menu: this.shouldFire('menu', isPressed(9))
         };
 
@@ -598,13 +708,15 @@ isInGlobalTopRow(element) {
             this.gamepadReady = true;
             if (isPressed(8) || isPressed(9)) return;
         }
+        // The same goes for buttons still held when another program closes
+        if (this.waitForRelease) {
+            if (gamepad.buttons.some(button => button.pressed)) return;
+            this.waitForRelease = false;
+        }
 
         // If a modal is open, route D-pad / A / B to the modal
         if (isModalOpen()) {
-            const activeModal =
-                document.getElementById('confirm-modal') ||
-                document.getElementById('form-modal') ||
-                document.getElementById('error-modal');
+            const activeModal = this.getActiveModal();
             const controls = this.getControls(activeModal);
 
             if (fired.down || fired.right) this.moveControlFocus(controls, 1);
@@ -621,10 +733,22 @@ isInGlobalTopRow(element) {
             return;
         }
 
+        if (this.reorder) {
+            for (const name of ['left', 'right', 'up', 'down']) if (fired[name]) this.moveReorder(name);
+            if (fired.a || fired.y) this.finishReorder();
+            else if (fired.b) this.cancelReorder();
+            return;
+        }
+
         // Right stick smooth scrolling
         const rightStickY = gamepad.axes[3] || 0;
         if (Math.abs(rightStickY) > 0.25) {
             window.scrollBy(0, rightStickY * 18);
+        }
+
+        if (fired.view) {
+            this.app.power.showMenu();
+            return;
         }
 
         // Menu toggles admin mode, X jumps to the admin panel
@@ -650,6 +774,7 @@ isInGlobalTopRow(element) {
             }
         }
 
+        if (fired.y) this.startReorder();
         if (fired.a && AppState.isNavigationMode) {
             this.focusableElements[this.currentFocusIndex]?.click();
         }
@@ -675,6 +800,12 @@ isInGlobalTopRow(element) {
         } else if (fired.a && !isSlider) {
             active.click();
         }
+    }
+
+    getActiveModal() {
+        return document.getElementById('confirm-modal') ||
+            document.getElementById('form-modal') ||
+            document.getElementById('error-modal');
     }
 
     // Visible, usable controls inside a modal or panel

@@ -73,7 +73,9 @@ async function startServer() {
     if (await isServerReady()) return null;
 
     const server = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
-        cwd: __dirname, windowsHide: true, stdio: 'ignore'
+        cwd: __dirname, windowsHide: true,
+        stdio: ['ignore', 'ignore', 'ignore', 'ipc'], // for "Close Easy HTUI" in the power menu
+        env: { ...process.env, EASYHTUI_KIOSK: '1' }
     });
     let failed = false;
     server.on('error', () => { failed = true; });
@@ -98,6 +100,15 @@ async function waitForKioskToClose(browserProcess, profileDir) {
         browserProcess.on('exit', resolve);
     });
     while (fs.existsSync(path.join(profileDir, 'lockfile'))) await sleep(1000);
+}
+
+// Ask the browser to close like Alt+F4 does, so it saves its data. Force it if it won't.
+async function closeBrowser(browserProcess) {
+    const taskkill = (...args) => spawn('taskkill', ['/PID', String(browserProcess.pid), ...args], { windowsHide: true, stdio: 'ignore' })
+        .on('error', error => log(`Could not close the browser: ${error.message}`));
+    taskkill();
+    await sleep(5000);
+    if (browserProcess.exitCode === null) taskkill('/T', '/F');
 }
 
 async function main() {
@@ -130,7 +141,10 @@ async function main() {
             '--disable-background-mode',
             '--hide-crash-restore-bubble'
         ], { stdio: 'ignore' });
-        if (server) server.on('exit', () => process.exit(0)); // stopped by stop.bat
+        if (server) {
+            server.on('exit', () => process.exit(0)); // stopped by stop.bat
+            server.on('message', ({ type }) => { if (type === 'exit') closeBrowser(browserProcess); });
+        }
         await waitForKioskToClose(browserProcess, profileDir);
         log('Kiosk closed');
     } finally {

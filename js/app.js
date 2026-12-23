@@ -2,6 +2,7 @@
 import { NavigationManager } from './modules/navigation.js';
 import { WeatherManager } from './modules/weather.js';
 import { AdminManager } from './modules/admin.js';
+import { PowerManager } from './modules/power.js';
 import { escapeHtml } from './modules/utils.js';
 
 // Global application state
@@ -22,6 +23,7 @@ class EasyHTUI {
         this.navigation = new NavigationManager(this);
         this.weather = new WeatherManager(this);
         this.admin = new AdminManager(this);
+        this.power = new PowerManager(this);
         
         // DOM elements
         this.loadingScreen = document.getElementById('loading-screen');
@@ -39,6 +41,7 @@ class EasyHTUI {
             this.setupEventListeners();
             this.initializeTimeDisplay();
             this.admin.setupAdminToggle();
+            this.power.setupPowerButton();
             
             // Initialize weather after config is loaded
             await this.weather.initialize();

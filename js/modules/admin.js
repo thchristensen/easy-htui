@@ -44,7 +44,7 @@ export class AdminManager {
         panel.className = 'admin-panel';
         panel.innerHTML = `
             <h3>Admin Panel</h3>
-            <p class="admin-panel-hint">Controller: X to enter or leave this panel</p>
+            <p class="admin-panel-hint">X: enter or leave this panel<br>Y (or M key): move selected app</p>
             <div class="card-size-control">
                 <label for="card-size-slider">Default card size <span id="card-size-value"></span></label>
                 <input type="range" id="card-size-slider" min="${MIN_CARDS_PER_ROW}" max="${MAX_CARDS_PER_ROW}" step="1">
@@ -236,6 +236,22 @@ export class AdminManager {
         adminControls.appendChild(deleteBtn);
         
         return adminControls;
+    }
+
+    // Save where a card was dropped
+    async saveAppPosition(appId, categoryName, index) {
+        try {
+            const response = await fetch(`/api/apps/${encodeURIComponent(appId)}/move`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ category: categoryName, index })
+            });
+            if (!response.ok) throw new Error((await response.json()).error || response.statusText);
+            this.app.showBriefMessage('App moved');
+        } catch (error) {
+            this.app.showError('Failed to move app: ' + error.message);
+        }
+        await this.app.refreshApps();
     }
 
     // Move app within category
@@ -1058,7 +1074,7 @@ export class AdminManager {
     }
 
     // Custom confirmation modal (works in fullscreen/kiosk without native dialogs)
-    showConfirmModal(message) {
+    showConfirmModal(message, { confirmLabel = 'Confirm', focusCancel = false } = {}) {
         return new Promise((resolve) => {
             const existing = document.getElementById('confirm-modal');
             if (existing) existing.remove();
@@ -1071,7 +1087,7 @@ export class AdminManager {
                     <h3>Confirm</h3>
                     <p>${escapeHtml(message)}</p>
                     <div class="form-buttons" style="justify-content: center;">
-                        <button type="button" class="danger-btn" id="confirm-yes-btn">Confirm</button>
+                        <button type="button" class="danger-btn" id="confirm-yes-btn">${escapeHtml(confirmLabel)}</button>
                         <button type="button" id="confirm-no-btn">Cancel</button>
                     </div>
                 </div>
@@ -1089,6 +1105,7 @@ export class AdminManager {
 
             document.getElementById('confirm-yes-btn').addEventListener('click', () => cleanup(true));
             document.getElementById('confirm-no-btn').addEventListener('click', () => cleanup(false));
+            if (focusCancel) document.getElementById('confirm-no-btn').focus();
         });
     }
 

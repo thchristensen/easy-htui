@@ -10,6 +10,7 @@ const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
 let dir, server, port;
+const messages = [];
 
 function freePort() {
     return new Promise((resolve) => {
@@ -44,7 +45,7 @@ const getConfig = async () => (await request('GET', '/api/config')).json;
 
 before(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-htui-test-'));
-    for (const item of ['server.js', 'index.html', 'default_config.json', 'package.json', 'js', 'assets/css']) {
+    for (const item of ['server.js', 'open-meteo.js', 'index.html', 'default_config.json', 'package.json', 'js', 'assets/css']) {
         fs.cpSync(path.join(ROOT, item), path.join(dir, item), { recursive: true });
     }
     fs.mkdirSync(path.join(dir, '.git'));
@@ -52,9 +53,10 @@ before(async () => {
 
     port = await freePort();
     server = spawn(process.execPath, [path.join(dir, 'server.js')], {
-        cwd: dir, stdio: 'ignore',
-        env: { ...process.env, PORT: String(port), HOST: '', NODE_PATH: path.join(ROOT, 'node_modules') }
+        cwd: dir, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        env: { ...process.env, EASYHTUI_KIOSK: '1', PORT: String(port), HOST: '', NODE_PATH: path.join(ROOT, 'node_modules') }
     });
+    server.on('message', message => messages.push(message));
     for (let i = 0; i < 100; i++) {
         try {
             if ((await request('GET', '/api/status')).status === 200) return;
@@ -107,6 +109,37 @@ test('rejects a broken config and unsafe backup names', async () => {
     assert.equal((await request('PUT', '/api/config', { body: { title: 'no categories' } })).status, 400);
     assert.equal((await request('POST', '/api/restore/..%2F..%2Fpackage.json')).status, 400);
     assert.deepEqual(await getConfig(), original);
+});
+
+test('moves an app to a position', async () => {
+    const original = await getConfig();
+    const config = { ...original, categories: { Move: ['a', 'b', 'c', 'd'].map(id => ({ id, name: id, type: 'website', url: 'https://example.com' })) } };
+    await request('PUT', '/api/config', { body: config });
+    const order = async () => (await getConfig()).categories.Move.map(({ id }) => id).join('');
+    const move = async (id, body) => (await request('POST', `/api/apps/${id}/move`, { body: { category: 'Move', ...body } })).status;
+
+    assert.equal(await move('a', { index: 2 }), 200);
+    assert.equal(await order(), 'bcad');
+    assert.equal(await move('d', { index: 0 }), 200);
+    assert.equal(await order(), 'dbca');
+    assert.equal(await move('b', { direction: 'left' }), 200);
+    assert.equal(await order(), 'bdca');
+    for (const body of [{ index: 4 }, { index: -1 }, { index: '1' }, { direction: 'up' }, {}]) assert.equal(await move('a', body), 400);
+    assert.equal(await order(), 'bdca');
+    await request('PUT', '/api/config', { body: original });
+});
+
+// Only actions that can't affect the computer running the tests
+test('power menu closes the kiosk and rejects anything unknown', async () => {
+    const power = (action, headers) => request('POST', '/api/power', { body: { action }, headers });
+    for (const action of ['', 'explode', 'constructor', undefined]) assert.equal((await power(action)).status, 400);
+    assert.notEqual((await power('exit', { Origin: 'https://evil.example' })).status, 200);
+    assert.deepEqual(messages, []);
+
+    assert.equal((await request('GET', '/api/status')).json.canExit, true);
+    assert.equal((await power('exit')).status, 200);
+    for (let i = 0; i < 20 && messages.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(messages, [{ type: 'exit' }]);
 });
 
 test('launches programs with their arguments', async () => {

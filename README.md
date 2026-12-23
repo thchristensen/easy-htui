@@ -15,7 +15,8 @@ A customizable entertainment hub for managing your apps, games, and streaming se
 - **Custom Icons & Steam Metadata** — fetch Steam game artwork automatically or upload local icons (PNG, JPG, GIF, WEBP, ICO)
 - **Category Styles** (`default`, `compact`, `portrait`, `landscape`, `list`, `large`, `minimal`)
 - **Recently Used** row tracked automatically in `localStorage`
-- **Weather Widget** powered by OpenWeather with configurable update interval and connection testing
+- **Weather Widget** that needs no API key (Open-Meteo), or uses your OpenWeather key if you have one
+- **Power Menu** for sleep, restart, shut down, and closing the kiosk
 - **Atomic Config Backups** with timestamped rotation and export/import
 
 ## Quick Start
@@ -27,7 +28,7 @@ A customizable entertainment hub for managing your apps, games, and streaming se
 
 ### Run in Kiosk Mode (Windows)
 
-Double-click `launcher.bat`. It installs dependencies on first run, starts the server in the background, and opens the dashboard fullscreen. Press **Alt+F4** to close the kiosk; the server stops with it. To start with Windows, put a shortcut to `launcher.bat` in your Startup folder (`Win+R`, then `shell:startup`).
+Double-click `launcher.bat`. It installs dependencies on first run, starts the server in the background, and opens the dashboard fullscreen. Press **Alt+F4** or use the power menu to close the kiosk; the server stops with it. To start with Windows, put a shortcut to `launcher.bat` in your Startup folder (`Win+R`, then `shell:startup`).
 
 If something goes wrong, look in `logs/`. `stop.bat` stops the server by hand.
 
@@ -84,6 +85,7 @@ Then open `http://127.0.0.1:3000`.
 - **Escape**: Exit navigation mode or close modals
 - **Alt+Left**: Go back to the dashboard from a website
 - **Ctrl+A**: Toggle admin mode (disabled while typing in form inputs)
+- **M** (admin mode): Move the selected app with the arrow keys, then Enter to drop or Escape to cancel
 
 ### Controller Support
 
@@ -91,9 +93,12 @@ Then open `http://127.0.0.1:3000`.
 - **A Button**: Launch / Select
 - **B Button**: Back / Cancel
 - **Menu**: Toggle admin mode
+- **View** (Share on PlayStation): Power menu
+- **Y Button** (admin mode): Pick up the selected app, move it with the D-pad, then A to drop or B to cancel
 - **X Button**: Enter or leave the admin panel (left/right adjusts the card size slider)
 - See [Use a Controller on Websites](#use-a-controller-on-websites) for controls outside the dashboard
 - Hold a direction to keep moving
+- The dashboard ignores the controller while another program is in front
 
 ### App Types
 
@@ -111,6 +116,7 @@ Stored in the project directory (`config/config.json`, `config/backups/`, `user_
 ```text
 easy-htui/
 ├── server.js               # Local Express API (bound to 127.0.0.1)
+├── open-meteo.js           # Weather without an API key
 ├── kiosk.js                # Runs the server and kiosk browser without console windows
 ├── kiosk-extension/        # Optional browser extension: controller support on websites
 ├── test/                   # Automated tests (npm test)
@@ -121,7 +127,8 @@ easy-htui/
 │   └── modules/
 │       ├── admin.js        # Admin mode, CRUD forms, icon uploads, confirm modal
 │       ├── navigation.js   # Keyboard & gamepad navigation
-│       ├── weather.js      # OpenWeather widget & settings
+│       ├── weather.js      # Weather widget & settings
+│       ├── power.js        # Power menu
 │       └── utils.js        # Shared helpers (HTML escaping, modal state)
 ├── assets/
 │   ├── css/style.css       # Styles and category presets

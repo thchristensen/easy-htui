@@ -1128,18 +1128,6 @@ body.navigation-mode::after {
   background: rgba(211, 47, 47, 1) !important;
 }
 
-.checkbox-label {
-  display: flex !important;
-  align-items: center;
-  gap: 10px;
-  cursor: pointer;
-}
-
-.checkbox-label input[type="checkbox"] {
-  width: auto !important;
-  margin-top: 0 !important;
-}
-
 /* Bundled & uploaded icon picker */
 .icon-picker-grid {
   display: grid;

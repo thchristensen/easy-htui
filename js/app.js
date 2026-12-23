@@ -337,11 +337,7 @@ class EasyHTUI {
             switch (app.type) {
                 case 'website':
                     if (app.url) {
-                        if (window.electronAPI?.openAppUrl && /^https?:\/\//i.test(app.url)) {
-                            window.electronAPI.openAppUrl(app.url);
-                        } else {
-                            window.location.href = app.url;
-                        }
+                        window.location.href = app.url;
                     } else {
                         throw new Error('No URL specified for website');
                     }
@@ -440,14 +436,6 @@ class EasyHTUI {
                 this.navigation.exitNavigationMode();
             }
         });
-
-        // Fullscreen toggle
-        const fullscreenToggle = document.getElementById('fullscreen-toggle');
-        if (fullscreenToggle && window.electronAPI) {
-            fullscreenToggle.addEventListener('click', () => {
-                window.electronAPI.toggleFullscreen();
-            });
-        }
     }
 
     // Time display functions

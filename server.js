@@ -10,13 +10,8 @@ const app = express();
 const PORT = (process.env.PORT !== undefined && process.env.PORT !== '') ? Number(process.env.PORT) : 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 
-// APP_DATA_DIR is set by main.js (Electron) to app.getPath('userData').
-// When running standalone via `node server.js`, it falls back to __dirname.
-const DATA_DIR = process.env.APP_DATA_DIR || __dirname;
-
-const staticDir = __dirname.includes('app.asar')
-    ? __dirname.replace('app.asar', 'app.asar.unpacked')
-    : __dirname;
+const DATA_DIR = __dirname;
+const staticDir = __dirname;
 
 const CONFIG_DIR      = path.join(DATA_DIR, 'config');
 const CONFIG_FILE     = path.join(CONFIG_DIR, 'config.json');
@@ -44,7 +39,7 @@ const MAX_ICON_BYTES = 5 * 1024 * 1024; // 5 MB
 // Restrict CORS to local origins only
 app.use(cors({
     origin(origin, callback) {
-        if (!origin) return callback(null, true); // same-origin / curl / Electron
+        if (!origin) return callback(null, true); // same-origin / curl
         try {
             const parsed = new URL(origin);
             if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
@@ -1012,25 +1007,13 @@ async function startServer() {
         });
     } catch (error) {
         await logMessage(`Failed to start server: ${error.message}`, 'error');
-        if (require.main === module) {
-            process.exit(1);
-        }
-        throw error;
+        process.exit(1);
     }
 }
 
-if (require.main === module) {
-    process.on('SIGINT', async () => {
-        await logMessage('Shutting down server...', 'info');
-        process.exit(0);
-    });
-}
+process.on('SIGINT', async () => {
+    await logMessage('Shutting down server...', 'info');
+    process.exit(0);
+});
 
-const serverPromise = startServer();
-if (require.main !== module) {
-    serverPromise.catch((err) => {
-        console.error('Failed to start embedded server:', err);
-    });
-}
-
-module.exports = { app, serverPromise };
+startServer();

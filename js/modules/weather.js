@@ -173,11 +173,7 @@ export class WeatherManager {
             owLink.addEventListener('click', (e) => {
                 e.preventDefault();
                 const url = 'https://openweathermap.org/api';
-                if (window.electronAPI?.openExternal) {
-                    window.electronAPI.openExternal(url);
-                } else {
-                    window.open(url, '_blank', 'noopener,noreferrer');
-                }
+                window.open(url, '_blank', 'noopener,noreferrer');
             });
         }
 

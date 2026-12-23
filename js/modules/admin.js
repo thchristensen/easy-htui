@@ -9,7 +9,7 @@ export class AdminManager {
 
     // Setup admin toggle button
     setupAdminToggle() {
-        const adminToggle = document.getElementById('admin-mode-toggle') || document.querySelector('.admin-toggle:not(#fullscreen-toggle)');
+        const adminToggle = document.getElementById('admin-mode-toggle');
         if (adminToggle) {
             adminToggle.addEventListener('click', () => this.toggleAdminMode());
         } else {
@@ -22,7 +22,7 @@ export class AdminManager {
         AppState.isAdminMode = !AppState.isAdminMode;
         document.body.classList.toggle('admin-mode', AppState.isAdminMode);
         
-        const toggle = document.getElementById('admin-mode-toggle') || document.querySelector('.admin-toggle:not(#fullscreen-toggle)');
+        const toggle = document.getElementById('admin-mode-toggle');
         if (toggle) toggle.classList.toggle('active', AppState.isAdminMode);
         
         this.app.renderApps();
@@ -47,7 +47,6 @@ export class AdminManager {
             <button onclick="window.app.admin.showAddAppForm()">Add New App</button>
             <button onclick="window.app.admin.showAddCategoryForm()">Add New Category</button>
             <button onclick="window.app.weather.showSettings()">Weather Settings</button>
-            <button onclick="window.app.admin.showSettings()">App Settings</button>
             <button onclick="window.app.admin.exportConfig()">Export Config</button>
             <button onclick="window.app.admin.showImportConfig()">Import Config</button>
             <button onclick="window.app.admin.showBackupsModal()">Restore Backup</button>
@@ -745,94 +744,6 @@ export class AdminManager {
         const colorsLabel = document.getElementById('colors-label');
         if (colorsLabel) {
             colorsLabel.style.display = this.app.isPortraitCategory(selectElement.value) ? 'none' : 'block';
-        }
-    }
-
-    // Settings (Hotkey, Startup, Quit)
-    showSettings() {
-        const currentHotkey = AppState.config.hotkey || 'Alt+`';
-        const startFullscreen = Boolean(AppState.config.startFullscreen);
-        const startMinimized = Boolean(AppState.config.startMinimized);
-        const isElectron = Boolean(window.electronAPI);
-
-        const formHtml = `
-            <div class="form-container">
-                <h3>App Settings</h3>
-                <form id="settings-form">
-                    <label>Global Hotkey: 
-                        <input type="text" name="hotkey" value="${escapeHtml(currentHotkey)}" required>
-                        <small style="color: rgba(255,255,255,0.7); font-size: 0.8rem;">
-                            E.g. "Alt+\`", "CommandOrControl+X", "Shift+Space"
-                        </small>
-                    </label>
-                    ${isElectron ? `
-                    <label class="checkbox-label">
-                        <input type="checkbox" name="startFullscreen" ${startFullscreen ? 'checked' : ''}>
-                        Start in Fullscreen
-                    </label>
-                    <label class="checkbox-label">
-                        <input type="checkbox" name="startMinimized" ${startMinimized ? 'checked' : ''}>
-                        Start Minimized to Tray
-                    </label>
-                    ` : ''}
-                    <div class="form-buttons">
-                        ${isElectron ? `<button type="button" class="danger-btn" id="quit-app-btn" style="margin-right: auto;">Quit App</button>` : ''}
-                        <button type="submit">Save</button>
-                        <button type="button" onclick="window.app.admin.closeModal()">Cancel</button>
-                    </div>
-                </form>
-            </div>
-        `;
-        
-        this.showFormModal(formHtml);
-
-        const quitBtn = document.getElementById('quit-app-btn');
-        if (quitBtn) {
-            quitBtn.addEventListener('click', async () => {
-                const confirmed = await this.showConfirmModal('Quit Easy HTUI completely?');
-                if (confirmed) window.electronAPI.quitApp();
-            });
-        }
-        
-        document.getElementById('settings-form').onsubmit = async (e) => {
-            e.preventDefault();
-            await this.handleSettings(e);
-        };
-    }
-
-    async handleSettings(event) {
-        const formData = new FormData(event.target);
-        const hotkey = (formData.get('hotkey') || '').trim();
-        
-        try {
-            // Apply immediately using Electron API if available
-            if (window.electronAPI) {
-                const result = await window.electronAPI.setHotkey(hotkey);
-                if (!result.ok) {
-                    this.app.showError('Failed to register hotkey. It might be invalid or already in use.');
-                    return;
-                }
-                AppState.config.startFullscreen = formData.has('startFullscreen');
-                AppState.config.startMinimized = formData.has('startMinimized');
-            }
-            
-            AppState.config.hotkey = hotkey;
-            
-            const response = await fetch('/api/config', {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(AppState.config)
-            });
-            
-            if (response.ok) {
-                this.closeModal();
-                this.app.showMessage('Settings updated successfully!');
-            } else {
-                const error = await response.json();
-                this.app.showError(error.error || 'Failed to save settings');
-            }
-        } catch (error) {
-            this.app.showError('Failed to save settings: ' + error.message);
         }
     }
 

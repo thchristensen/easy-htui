@@ -418,13 +418,6 @@ isInGlobalTopRow(element) {
     // Setup keyboard event listeners
     setupKeyboardEvents() {
         document.addEventListener('keydown', (e) => {
-            // F11 toggles fullscreen (Electron only — no-op in browser)
-            if (e.key === 'F11') {
-                e.preventDefault();
-                window.electronAPI?.toggleFullscreen();
-                return;
-            }
-
             const activeTag = document.activeElement?.tagName;
             const isFormControl = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
             const modalOpen = isModalOpen();

@@ -6,7 +6,7 @@ A customizable entertainment hub for managing your apps, games, and streaming se
 
 ## Features
 
-- **Electron Desktop App & Browser Mode** with system tray, global hotkey (`Alt+\`` by default), and sandboxed web app overlay with Home / Back / Reload controls
+- **Kiosk Launcher** (`launcher.bat`) that opens the dashboard borderless and fullscreen in Chrome
 - **Keyboard & Controller Navigation** with full Xbox/PlayStation controller support
 - **Admin Mode** (`Ctrl+A`) for adding, editing, reordering, and deleting apps and categories without touching code
 - **Custom Icons & Steam Metadata** — fetch Steam game artwork automatically or upload local icons (PNG, JPG, GIF, WEBP, ICO)
@@ -20,13 +20,13 @@ A customizable entertainment hub for managing your apps, games, and streaming se
 ### Prerequisites
 
 - [Node.js](https://nodejs.org/) 18 or higher (20 recommended)
+- [Google Chrome](https://www.google.com/chrome/) for kiosk mode
 
-### Run as Desktop App (Electron)
+### Run in Kiosk Mode (Windows)
 
-```bash
-npm install
-npm run electron
-```
+Double-click `launcher.bat`. It installs dependencies on first run, starts the server, and opens the dashboard fullscreen in Chrome. Press **Alt+F4** to close the kiosk, then any key in the launcher window to stop the server.
+
+The kiosk uses its own Chrome profile in `%LOCALAPPDATA%\EasyHTUI\ChromeProfile`, so you need to sign in to your streaming services there once.
 
 ### Run as Local Web Server
 
@@ -35,13 +35,7 @@ npm install
 npm start
 ```
 
-Or double-click `launcher.bat` on Windows to start the server and open `http://127.0.0.1:3000`.
-
-### Build Windows Installer & Portable Executable
-
-```bash
-npm run build
-```
+Then open `http://127.0.0.1:3000`.
 
 ## Usage
 
@@ -51,10 +45,9 @@ npm run build
 - **Enter / Space**: Launch selected app (or edit in admin mode)
 - **Type**: Start searching immediately
 - **`/` or `F`**: Focus search box
-- **Escape / Browser Home**: Exit navigation mode, close modals, or return to the dashboard from a web app
+- **Escape**: Exit navigation mode or close modals
+- **Alt+Left**: Go back to the dashboard from a website
 - **Ctrl+A**: Toggle admin mode (disabled while typing in form inputs)
-- **F11**: Toggle fullscreen (Electron)
-- **Alt+`** (configurable in App Settings): Global show/hide hotkey (Electron)
 
 ### Controller Support
 
@@ -64,22 +57,19 @@ npm run build
 
 ### App Types
 
-- **Website**: Any `http://` or `https://` URL (opens inside a sandboxed overlay in Electron)
+- **Website**: Any `http://` or `https://` URL
 - **Steam Game**: `steam://rungameid/APPID` (with built-in Steam Store metadata fetcher)
 - **Epic Games**: `com.epicgames.launcher://...`
 - **Executable**: Full local path to an executable (launched directly without shell `.bat` interpolation)
 
 ## Configuration & Data Locations
 
-- **Electron mode**: Stored in `%APPDATA%\Easy HTUI\` (`config/config.json`, `config/backups/`, `user_assets/`, `logs/`)
-- **Standalone server mode**: Stored in the project directory (`config/config.json`, `config/backups/`, `user_assets/`, `logs/`)
+Stored in the project directory (`config/config.json`, `config/backups/`, `user_assets/`, `logs/`)
 
 ## File Structure
 
 ```text
 easy-htui/
-├── main.js                 # Electron main process, tray, hotkey, sandboxed WebContentsView
-├── preload.js              # Minimal IPC bridge (dashboard origin only)
 ├── server.js               # Local Express API (bound to 127.0.0.1)
 ├── index.html              # Main interface shell
 ├── default_config.json     # Initial configuration template
@@ -92,9 +82,9 @@ easy-htui/
 │       └── utils.js        # Shared helpers (HTML escaping, modal state)
 ├── assets/
 │   ├── css/style.css       # Styles and category presets
-│   ├── icons/              # Bundled app & tray icons
+│   ├── icons/              # Bundled app icons
 │   └── images/             # Background textures
-├── launcher.bat            # Standalone Windows launcher
+├── launcher.bat            # Windows kiosk launcher
 └── stop.bat                # Stops standalone server window
 ```
 

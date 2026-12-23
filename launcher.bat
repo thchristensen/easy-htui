@@ -4,8 +4,8 @@ title Easy HTUI
 cd /d "%~dp0"
 
 REM ================================================================
-REM  EASY HTUI - STANDALONE BROWSER LAUNCHER
-REM  For the desktop app, run `npm run electron` or the packaged build.
+REM  EASY HTUI - KIOSK LAUNCHER
+REM  Starts the local server and opens it fullscreen in Chrome.
 REM ================================================================
 
 echo.
@@ -49,12 +49,16 @@ start "Easy HTUI Server" /min cmd /c "node server.js"
 timeout /t 2 /nobreak >nul
 echo Server running at http://127.0.0.1:3000
 
-echo Opening browser...
-start "" http://127.0.0.1:3000
+REM Use a separate Chrome profile: --kiosk is ignored if Chrome is already open
+REM with the same profile. Keep it outside this folder, which the server exposes.
+set "KIOSK_PROFILE=%LOCALAPPDATA%\EasyHTUI\ChromeProfile"
+
+echo Opening Chrome in kiosk mode...
+start "" chrome --kiosk --app=http://127.0.0.1:3000 --user-data-dir="%KIOSK_PROFILE%" --no-first-run --no-default-browser-check
 
 echo.
 echo  Controls:  Enter Launch  -  Ctrl+A Admin  -  Type Search
-echo  Press any key here to stop the Easy HTUI server window.
+echo  Exit:      Alt+F4 closes the kiosk, then press any key here to stop the server.
 echo.
 
 pause >nul

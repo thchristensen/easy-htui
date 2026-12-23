@@ -1,5 +1,8 @@
-// Runs the kiosk with no console windows: starts the server, opens Chrome
-// fullscreen, and stops the server again once the kiosk is closed.
+// Runs the kiosk with no console windows: starts the server, opens Edge (or
+// Chrome) fullscreen, and stops the server again once the kiosk is closed.
+//
+// `node kiosk.js --setup` opens the kiosk's browser profile in a normal window
+// instead, for installing the controller extension.
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -7,10 +10,12 @@ const path = require('path');
 const PORT = Number(process.env.PORT) || 3000;
 const URL_BASE = `http://127.0.0.1:${PORT}`;
 const LOG_FILE = path.join(__dirname, 'logs', 'kiosk.log');
-// A separate Chrome profile is needed because --kiosk is ignored when Chrome is
-// already open with the same profile. It holds cookies, so keep it out of here.
-const PROFILE_DIR = process.env.EASYHTUI_PROFILE
-    || path.join(process.env.LOCALAPPDATA || '', 'EasyHTUI', 'ChromeProfile');
+// First one installed wins. Edge comes with Windows and some streaming sites are
+// reported to play in higher quality there. Browsers can't share a profile, so each has its own.
+const BROWSERS = [
+    { name: 'Edge', exe: ['Microsoft', 'Edge', 'Application', 'msedge.exe'], profile: 'EdgeProfile' },
+    { name: 'Chrome', exe: ['Google', 'Chrome', 'Application', 'chrome.exe'], profile: 'ChromeProfile' }
+];
 const START_TIMEOUT_MS = 30000;
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -45,11 +50,22 @@ async function isServerReady() {
     }
 }
 
-function findChrome() {
-    return [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
-        .filter(Boolean)
-        .map(dir => path.join(dir, 'Google', 'Chrome', 'Application', 'chrome.exe'))
-        .find(file => fs.existsSync(file));
+// A separate profile is needed because --kiosk is ignored when the browser is
+// already open with the same one. It holds cookies, so it lives outside this folder.
+function findBrowser() {
+    const folders = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA].filter(Boolean);
+    // EASYHTUI_BROWSER=edge or chrome picks one when both are installed
+    const wanted = (process.env.EASYHTUI_BROWSER || '').toLowerCase();
+    for (const browser of BROWSERS) {
+        if (wanted && browser.name.toLowerCase() !== wanted) continue;
+        const exePath = folders.map(dir => path.join(dir, ...browser.exe)).find(file => fs.existsSync(file));
+        if (exePath) {
+            const profileDir = process.env.EASYHTUI_PROFILE
+                || path.join(process.env.LOCALAPPDATA || '', 'EasyHTUI', browser.profile);
+            return { name: browser.name, exePath, profileDir };
+        }
+    }
+    throw new Error('Neither Google Chrome nor Microsoft Edge was found. Install one, then try again.');
 }
 
 // Returns the server process, or null if one was already running
@@ -74,35 +90,48 @@ async function startServer() {
     return server;
 }
 
-// Chrome keeps "lockfile" in the profile for as long as it is running. Checking it
-// matters when our chrome.exe just hands over to one that was already open.
-async function waitForKioskToClose(chrome) {
+// The browser keeps "lockfile" in the profile for as long as it is running. Checking it
+// matters when our process just hands over to one that was already open.
+async function waitForKioskToClose(browserProcess, profileDir) {
     await new Promise((resolve, reject) => {
-        chrome.on('error', reject);
-        chrome.on('exit', resolve);
+        browserProcess.on('error', reject);
+        browserProcess.on('exit', resolve);
     });
-    while (fs.existsSync(path.join(PROFILE_DIR, 'lockfile'))) await sleep(1000);
+    while (fs.existsSync(path.join(profileDir, 'lockfile'))) await sleep(1000);
 }
 
 async function main() {
-    const chromePath = findChrome();
-    if (!chromePath) throw new Error('Google Chrome was not found. Install it, then try again.');
+    const { name, exePath, profileDir } = findBrowser();
+    const profileArgs = [
+        `--user-data-dir=${profileDir}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        // Edge would otherwise sign in with the Windows account, sync its passwords
+        // into the kiosk, and cover the dashboard with a notice about it
+        ...(name === 'Edge' ? ['--allow-browser-signin=false', '--disable-sync'] : [])
+    ];
+
+    if (process.argv.includes('--setup')) {
+        spawn(exePath, profileArgs, { detached: true, stdio: 'ignore' }).unref();
+        console.log(`Opened ${name}.`);
+        return;
+    }
 
     const server = await startServer();
-    log(server ? 'Server started' : 'Using the server that is already running');
+    log(`${server ? 'Server started' : 'Using the server that is already running'}, opening ${name}`);
 
     try {
-        const chrome = spawn(chromePath, [
+        const browserProcess = spawn(exePath, [
             '--kiosk',
             `--app=${URL_BASE}`,
-            `--user-data-dir=${PROFILE_DIR}`,
-            '--no-first-run',
-            '--no-default-browser-check',
+            ...profileArgs,
+            // Controller presses don't count as clicks, which videos otherwise wait for
+            '--autoplay-policy=no-user-gesture-required',
             '--disable-background-mode',
             '--hide-crash-restore-bubble'
         ], { stdio: 'ignore' });
         if (server) server.on('exit', () => process.exit(0)); // stopped by stop.bat
-        await waitForKioskToClose(chrome);
+        await waitForKioskToClose(browserProcess, profileDir);
         log('Kiosk closed');
     } finally {
         if (server) {
